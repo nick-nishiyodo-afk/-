@@ -291,10 +291,13 @@
       };
     }
 
-    let state = loadState();
-    let selectedId = null;
-    let reachable = new Map();
-    let attackable = new Set();
+let state = null;
+let selectedId = null;
+let reachable = new Map();
+let attackable = new Set();
+
+    state = loadState();
+
 
     function defaultState() {
       const u1 = makeUnit('p1', 'p', 'melee', 1);
