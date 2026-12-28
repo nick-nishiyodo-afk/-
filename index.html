@@ -161,7 +161,7 @@
   <script>
     // === [A-CONFIG] BALANCE & CONSTANTS (よく書き換える) ===
     const CONFIG = {
-      SAVE_KEY: 'tactics4_save_v6',
+      SAVE_KEY: 'tactics4_save_v7',
       SIZE: 6,
       ENEMY_CAP: 4,
       ROSTER_CAP: 4,
@@ -183,7 +183,8 @@
       IRREGULAR_COOLDOWN: 4,
       TERRAIN_DEF_BONUS: 1,
       MOUNTAIN_RNG_BONUS: 1,
-      MOUNTAIN_MOVE_COST: 2
+      MOUNTAIN_MOVE_COST: 2,
+      ZOC_ENABLED: true
     };
 
     const BASE_STATS = {
@@ -270,10 +271,6 @@
       return [...(state.roster || []), ...(state.recruits || [])];
     }
 
-    function isPlayerUnit(u) {
-      return !!u && u.side === 'p';
-    }
-
     function placeNeutralCities(s) {
       const candidates = [];
       for (let y = 1; y < CONFIG.SIZE - 1; y++) {
@@ -300,6 +297,17 @@
     function unitAt(x, y) { return allUnits().find(u => u.x === x && u.y === y) || null; }
     function tileAt(x, y) { return state.tiles?.[y]?.[x] || 'plain'; }
     function manhattan(a, b) { return Math.abs(a.x - b.x) + Math.abs(a.y - b.y); }
+
+    function isAdjacentToMeleeSide(x, y, targetSide) {
+      const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+      for (const [dx, dy] of dirs) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= CONFIG.SIZE || ny >= CONFIG.SIZE) continue;
+        const occ = unitAt(nx, ny);
+        if (occ && occ.side === targetSide && occ.type === 'melee') return true;
+      }
+      return false;
+    }
 
     function getPlayerSpawnBases() {
       const bases = [{ x: state.capPlayer.x, y: state.capPlayer.y, label: '🏠本拠', occupied: !!unitAt(state.capPlayer.x, state.capPlayer.y) }];
@@ -372,11 +380,15 @@
     }
 
     function computeReachableMap(startX, startY, movBudget, blockingSide) {
+      const enemySide = blockingSide === 'e' ? 'e' : 'p';
       const best = new Map(), reachableTiles = new Map(), queue = [{ x: startX, y: startY, rem: movBudget }];
       best.set(`${startX},${startY}`, movBudget);
       const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
       while (queue.length) {
         const cur = queue.shift();
+        if (CONFIG.ZOC_ENABLED && (cur.x !== startX || cur.y !== startY) && isAdjacentToMeleeSide(cur.x, cur.y, enemySide)) {
+          continue;
+        }
         for (const [dx, dy] of dirs) {
           const nx = cur.x + dx, ny = cur.y + dy;
           if (nx < 0 || ny < 0 || nx >= CONFIG.SIZE || ny >= CONFIG.SIZE) continue;
@@ -386,8 +398,10 @@
           if (nRem < 0) continue;
           const key = `${nx},${ny}`;
           if ((best.get(key) ?? -1) < nRem) {
-            best.set(key, nRem); queue.push({ x: nx, y: ny, rem: nRem });
+            best.set(key, nRem);
             if (!occ) reachableTiles.set(key, nRem);
+            const lockedByZoc = CONFIG.ZOC_ENABLED && !occ && isAdjacentToMeleeSide(nx, ny, enemySide);
+            if (!lockedByZoc && nRem > 0) queue.push({ x: nx, y: ny, rem: nRem });
           }
         }
       }
@@ -578,18 +592,19 @@
       saveState();
 
       const pool = allPlayerUnits();
+      const shouldPick = pool.length > CONFIG.ROSTER_CAP;
       const nextAction = () => {
-        if (pool.length <= CONFIG.ROSTER_CAP) {
-          applyCarryoverAndAdvance(pool);
-        } else {
+        if (shouldPick) {
           openCarryoverModal(pool);
+        } else {
+          applyCarryoverAndAdvance(pool);
         }
       };
 
       openModal(
         `STAGE ${state.stage} クリア`,
         `基本報酬: +${CONFIG.BASE_CLEAR_STAR}★<br>早期ボーナス (残${rem}T): +${bonus}★<br>所持★: ${state.star}<br>自軍合計: ${pool.length}体（最大${CONFIG.ROSTER_CAP}体持ち越し）`,
-        [{ label: pool.length > CONFIG.ROSTER_CAP ? '新四天王を選ぶ' : '次ステージへ', fn: nextAction }]
+        [{ label: shouldPick ? '新四天王を選ぶ' : '次ステージへ', fn: nextAction }]
       );
     }
 
@@ -684,8 +699,7 @@
       let chosen = preferredBase && !unitAt(preferredBase.x, preferredBase.y) ? preferredBase : (freeBases[0] || bases[0]);
       const box = document.getElementById('modalBox');
       const renderBody = () => {
-        const capOccupied = !!unitAt(chosen.x, chosen.y);
-        const bench = allPlayerUnits().filter(u => !u.onBoard);
+        const capOccupied = !!unitAt(chosen.x, chosen.y), bench = allPlayerUnits().filter(u => !u.onBoard);
         box.innerHTML = `<h3>${isInitialPick ? `STG${state.stage} 初期出陣選択` : '拠点出陣'} (★${state.star})</h3>`;
         if (isInitialPick) { const p = document.createElement('p'); p.textContent = '四天王・新兵の控えから出陣するか、別枠で新兵を雇用してください。'; box.appendChild(p); }
         const picker = document.createElement('div'); picker.className = 'row';
@@ -718,7 +732,7 @@
       const sel = allUnits().find(u => u.id === selectedId);
       if (!sel) {
         const freeBases = getPlayerSpawnBases().filter(b => !b.occupied).length, owned = (state.cities || []).filter(c => c.owner === 'p').length;
-        el.innerHTML = `<span class="muted">出陣可拠点:${freeBases} / 🏛占領:${owned}/${(state.cities || []).length} / 自軍計:${allPlayerUnits().length}体</span>`;
+        el.innerHTML = `<span class="muted">出陣可拠点:${freeBases} / 🏛占領:${owned}/${(state.cities || []).length} / 近接ZOC:${CONFIG.ZOC_ENABLED ? 'ON' : 'OFF'}</span>`;
         return;
       }
       const base = BASE_STATS[sel.type] || BASE_STATS.melee, t = tileAt(sel.x, sel.y), fort = isFortressAt(sel.x, sel.y);
