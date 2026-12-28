@@ -277,7 +277,7 @@
   </div>
 
   <script>
-    const SAVE_KEY = 'tactics4_save_v3';
+    const SAVE_KEY = 'tactics4_save_v4';
     const SIZE = 6;
     const ENEMY_CAP = 4;
 
@@ -362,7 +362,7 @@
         raw.tiles.length === SIZE &&
         raw.tiles.every(row => Array.isArray(row) && row.length === SIZE);
       if (!validTiles) {
-        generateStage(s, false);
+        generateStage(s, false, false);
       }
       return s;
     }
@@ -376,7 +376,7 @@
         }
       } catch (_) {}
       const s = defaultState();
-      generateStage(s, true);
+      generateStage(s, true, false);
       return s;
     }
 
@@ -463,7 +463,7 @@
       return 2 + ownedCities;
     }
 
-    function generateStage(s, isInitialNewGame = false) {
+    function generateStage(s, isInitialNewGame = false, openInitialModal = true) {
       s.turn = 1;
       s.maxTurn = 12 + Math.floor((s.stage - 1) / 3) * 2;
       s.lvUpUsedThisTurn = false;
@@ -489,15 +489,12 @@
         u.bonusMovNext = 0;
         u.moved = false; u.attacked = false; u.acted = false;
       });
+      if (!s.roster.length) {
+        s.roster.push(makeUnit('p1', 'p', 'melee', 1));
+      }
+      s.initialDeployLv = Math.max(1, ...s.roster.map(u => u.lv));
 
-      const starter = s.roster[0] || makeUnit('p1', 'p', 'melee', 1);
-      if (!s.roster.length) s.roster.push(starter);
-      starter.onBoard = true;
-      starter.x = s.capPlayer.x;
-      starter.y = s.capPlayer.y;
-      s.initialDeployLv = starter.lv;
-
-      const enemyLv = Math.max(1, starter.lv + 1 + Math.floor(s.stage / 3));
+      const enemyLv = Math.max(1, s.initialDeployLv + Math.floor(s.stage / 3));
       const enemyType = Math.random() < 0.65 ? 'melee' : 'ranged';
       const e0 = makeUnit('e_' + Date.now() + '_0', 'e', enemyType, enemyLv);
       e0.onBoard = true;
@@ -513,8 +510,18 @@
         pendingIrregularCheck: false
       };
 
-      addLog(isInitialNewGame ? `STG${s.stage} 開始。敵Lv${enemyLv}が出現。` : `STG${s.stage} 盤面再生成。`, s);
+      addLog(isInitialNewGame
+        ? `STG${s.stage} 開始。初期出陣を選択してください（敵Lv${enemyLv}）。`
+        : `STG${s.stage} 盤面再生成。初期出陣を選択してください。`, s);
       try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (_) {}
+
+      if (openInitialModal && state === s) {
+        selectedId = null;
+        reachable.clear();
+        attackable.clear();
+        render();
+        openDeployModal(null, true);
+      }
     }
 
     function deployCost(u) { return u.lv * 2; }
@@ -634,7 +641,7 @@
       if (clickedUnit && clickedUnit.side === 'p') {
         selectUnit(clickedUnit);
       } else if (!clickedUnit && isPlayerSpawnTile(x, y)) {
-        openDeployModal({ x, y });
+        openDeployModal({ x, y }, false);
       } else {
         selectUnit(null);
       }
@@ -750,7 +757,7 @@
       document.getElementById('modalBackdrop').classList.add('open');
     }
 
-    function openDeployModal(preferredBase = null) {
+    function openDeployModal(preferredBase = null, isInitialPick = false) {
       const bases = getPlayerSpawnBases();
       const freeBases = bases.filter(b => !b.occupied);
       let chosen = preferredBase && !unitAt(preferredBase.x, preferredBase.y)
@@ -761,7 +768,12 @@
       const renderDeployBody = () => {
         const capOccupied = !!unitAt(chosen.x, chosen.y);
         const bench = state.roster.filter(u => !u.onBoard);
-        box.innerHTML = `<h3>拠点出陣 (★${state.star})</h3>`;
+        box.innerHTML = `<h3>${isInitialPick ? `STG${state.stage} 初期出陣選択` : '拠点出陣'} (★${state.star})</h3>`;
+        if (isInitialPick) {
+          const intro = document.createElement('p');
+          intro.textContent = '四天王から初期出陣するユニット（または新兵）を選んでください。';
+          box.appendChild(intro);
+        }
 
         const picker = document.createElement('div');
         picker.className = 'row';
@@ -835,7 +847,7 @@
         }
 
         const close = document.createElement('button');
-        close.textContent = '閉じる';
+        close.textContent = isInitialPick ? 'あとで選ぶ' : '閉じる';
         close.onclick = closeModal;
         box.appendChild(close);
       };
@@ -968,8 +980,7 @@
           fn: () => {
             closeModal();
             state.stage += 1;
-            generateStage(state, false);
-            render();
+            generateStage(state, false, true);
           }
         }]
       );
@@ -984,16 +995,14 @@
           label: '再生成してやり直す',
           fn: () => {
             closeModal();
-            generateStage(state, false);
-            render();
+            generateStage(state, false, true);
           }
         }]
       );
     }
 
     function restartStage() {
-      generateStage(state, false);
-      render();
+      generateStage(state, false, true);
     }
 
     function resetSave() {
@@ -1001,8 +1010,7 @@
       const errEl = document.getElementById('errBanner');
       if (errEl) errEl.style.display = 'none';
       state = defaultState();
-      generateStage(state, true);
-      render();
+      generateStage(state, true, true);
     }
 
     function openModal(title, htmlMsg, buttons) {
@@ -1048,7 +1056,7 @@
       try {
         if (!state || !Array.isArray(state.tiles) || state.tiles.length !== SIZE) {
           state = defaultState();
-          generateStage(state, true);
+          generateStage(state, true, false);
         }
         document.getElementById('hudStage').textContent = state.stage;
         document.getElementById('hudStar').textContent = state.star;
@@ -1132,6 +1140,9 @@
 
     state = loadState();
     render();
+    if (state.roster.filter(u => u.onBoard).length === 0 && !unitAt(state.capPlayer.x, state.capPlayer.y)) {
+      openDeployModal(null, true);
+    }
   </script>
 </body>
 </html>
