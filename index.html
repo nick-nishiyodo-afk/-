@@ -303,7 +303,7 @@
   </div>
 
   <script>
-    const SAVE_KEY = 'tactics4_save_v4';
+    const SAVE_KEY = 'tactics4_save_v5';
     const SIZE = 6;
     const ENEMY_CAP = 4;
 
@@ -311,6 +311,10 @@
       melee:  { name: '近', fullName: '近接', hp: 10, atk: 4, mov: 2, rng: 1, canMoveAfterAtk: true },
       ranged: { name: '遠', fullName: '遠距離', hp: 8,  atk: 4, mov: 2, rng: 2, canMoveAfterAtk: false }
     };
+
+    function getStageEnemyLv(stage) {
+      return Math.max(1, Math.floor((stage + 1) / 2));
+    }
 
     function showError(msg) {
       const el = document.getElementById('errBanner');
@@ -518,9 +522,9 @@
       if (!s.roster.length) {
         s.roster.push(makeUnit('p1', 'p', 'melee', 1));
       }
-      s.initialDeployLv = Math.max(1, ...s.roster.map(u => u.lv));
+      s.initialDeployLv = getStageEnemyLv(s.stage);
 
-      const enemyLv = Math.max(1, s.initialDeployLv + Math.floor(s.stage / 3));
+      const enemyLv = getStageEnemyLv(s.stage);
       const enemyType = Math.random() < 0.65 ? 'melee' : 'ranged';
       const e0 = makeUnit('e_' + Date.now() + '_0', 'e', enemyType, enemyLv);
       e0.onBoard = true;
@@ -538,7 +542,7 @@
 
       addLog(isInitialNewGame
         ? `STG${s.stage} 開始。初期出陣を選択してください（敵Lv${enemyLv}）。`
-        : `STG${s.stage} 盤面再生成。初期出陣を選択してください。`, s);
+        : `STG${s.stage} 盤面再生成。初期出陣を選択してください（敵Lv${enemyLv}）。`, s);
       try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (_) {}
 
       if (openInitialModal && state === s) {
@@ -1055,8 +1059,7 @@
 
         const activeEnemies = state.enemies.filter(e => e.onBoard).length;
         if (shouldSpawn && activeEnemies < ENEMY_CAP && !unitAt(state.capEnemy.x, state.capEnemy.y)) {
-          const maxPlayerLv = Math.max(1, ...state.roster.map(u => u.lv));
-          const lv = maxPlayerLv + 1;
+          const lv = getStageEnemyLv(state.stage);
           const type = Math.random() < 0.55 ? 'melee' : 'ranged';
           const eu = makeUnit('e_' + Date.now() + '_' + Math.random().toString(36).slice(2,5), 'e', type, lv);
           eu.onBoard = true;
@@ -1185,7 +1188,7 @@
       if (!sel) {
         const freeBases = getPlayerSpawnBases().filter(b => !b.occupied).length;
         const owned = (state.cities || []).filter(c => c.owner === 'p').length;
-        el.innerHTML = `<span class="muted">出陣可拠点:${freeBases} / 🏛占領:${owned}/${(state.cities || []).length} / 拠点・山は防+1</span>`;
+        el.innerHTML = `<span class="muted">出陣可拠点:${freeBases} / 🏛占領:${owned}/${(state.cities || []).length} / 敵基準Lv.${getStageEnemyLv(state.stage)}</span>`;
         return;
       }
       const base = BASE_STATS[sel.type] || BASE_STATS.melee;
