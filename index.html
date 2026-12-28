@@ -111,7 +111,7 @@
       top: 2px;
       left: 3px;
       font-size: 9px;
-      opacity: 0.85;
+      opacity: 0.9;
     }
     .unit {
       width: 90%;
@@ -227,10 +227,10 @@
     </div>
     <div class="sub-hud">
       <span id="hudReinforce">増援: -</span>
-      <span id="hudBonusRule">早期★: 残ターン×2</span>
+      <span id="hudBonusRule">拠点: 🏠出陣 / ⚑占領勝利</span>
     </div>
     <div class="inspector" id="inspector">
-      <span class="muted">ユニットをタップして行動・情報を確認</span>
+      <span class="muted">ユニットまたは🏠拠点（生産）をタップ</span>
     </div>
 
     <div class="board" id="board"></div>
@@ -242,7 +242,7 @@
         <button id="btnEndTurn" class="primary" onclick="endPlayerTurn()">ターン終了</button>
       </div>
       <div class="row">
-        <button onclick="openDeployModal()">出陣 (四天王)</button>
+        <button id="btnDeploy" onclick="openDeployModal()">拠点出陣 (四天王)</button>
         <button onclick="restartStage()">盤面再生成</button>
         <button onclick="resetSave()">セーブ初期化</button>
       </div>
@@ -526,6 +526,8 @@
 
       if (clickedUnit && clickedUnit.side === 'p') {
         selectUnit(clickedUnit);
+      } else if (!clickedUnit && x === state.capPlayer.x && y === state.capPlayer.y) {
+        openDeployModal();
       } else {
         selectUnit(null);
       }
@@ -642,16 +644,20 @@
     }
 
     function openDeployModal() {
+      const capOccupied = !!unitAt(state.capPlayer.x, state.capPlayer.y);
       const bench = state.roster.filter(u => !u.onBoard);
       const box = document.getElementById('modalBox');
-      box.innerHTML = `<h3>出陣 (四天王・★${state.star})</h3>`;
+      box.innerHTML = `<h3>🏠 生産拠点 出陣 (★${state.star})</h3>`;
+      if (capOccupied) {
+        box.innerHTML += `<p>拠点上にユニットがいるため出陣・雇用できません。</p>`;
+      }
       if (!bench.length) {
         box.innerHTML += `<p>控えユニットはいません。</p>`;
       } else {
         bench.forEach(u => {
           const cost = deployCost(u);
           const btn = document.createElement('button');
-          btn.disabled = state.star < cost || !!unitAt(state.capPlayer.x, state.capPlayer.y);
+          btn.disabled = state.star < cost || capOccupied;
           btn.textContent = `${BASE_STATS[u.type].name}Lv${u.lv} (HP${u.maxHp}/攻${u.atk}) 出陣 ★${cost}`;
           btn.onclick = () => {
             state.star -= cost;
@@ -660,7 +666,7 @@
             u.y = state.capPlayer.y;
             u.hp = u.maxHp;
             u.moved = false; u.attacked = false; u.acted = false; u.bonusMovNext = 0;
-            addLog(`${BASE_STATS[u.type].name}Lv${u.lv} が出陣`);
+            addLog(`${BASE_STATS[u.type].name}Lv${u.lv} が拠点から出陣`);
             closeModal();
             selectUnit(u);
             saveState();
@@ -673,7 +679,7 @@
         ['melee', 'ranged'].forEach(type => {
           const cost = 2;
           const btn = document.createElement('button');
-          btn.disabled = state.star < cost || !!unitAt(state.capPlayer.x, state.capPlayer.y);
+          btn.disabled = state.star < cost || capOccupied;
           btn.textContent = `新兵${BASE_STATS[type].name}Lv1 雇用＆出陣 ★${cost}`;
           btn.onclick = () => {
             state.star -= cost;
@@ -682,7 +688,7 @@
             nu.x = state.capPlayer.x;
             nu.y = state.capPlayer.y;
             state.roster.push(nu);
-            addLog(`新兵${BASE_STATS[type].name}Lv1 を雇用`);
+            addLog(`新兵${BASE_STATS[type].name}Lv1 を拠点で雇用`);
             closeModal();
             selectUnit(nu);
             saveState();
@@ -877,7 +883,8 @@
       const el = document.getElementById('inspector');
       const sel = allUnits().find(u => u.id === selectedId);
       if (!sel) {
-        el.innerHTML = `<span class="muted">ユニットをタップして行動・情報を確認（⚑占領で勝利）</span>`;
+        const capOccupied = !!unitAt(state.capPlayer.x, state.capPlayer.y);
+        el.innerHTML = `<span class="muted">🏠拠点(${capOccupied ? '占有中' : '出陣可'}) / ⚑占領で勝利</span>`;
         return;
       }
       const t = tileAt(sel.x, sel.y);
@@ -903,6 +910,7 @@
       const selPlayer = state.roster.find(u => u.id === selectedId && u.onBoard);
       document.getElementById('btnWait').disabled = !selPlayer || selPlayer.acted;
       document.getElementById('btnLvUp').disabled = state.lvUpUsedThisTurn;
+      document.getElementById('btnDeploy').disabled = !!unitAt(state.capPlayer.x, state.capPlayer.y);
 
       renderInspector();
 
@@ -913,8 +921,10 @@
           const tile = document.createElement('div');
           const t = state.tiles[y][x];
           tile.className = `tile ${t}`;
-          if (x === state.capPlayer.x && y === state.capPlayer.y) tile.classList.add('cap-p');
-          if (x === state.capEnemy.x && y === state.capEnemy.y) tile.classList.add('cap-e');
+          const isCapP = x === state.capPlayer.x && y === state.capPlayer.y;
+          const isCapE = x === state.capEnemy.x && y === state.capEnemy.y;
+          if (isCapP) tile.classList.add('cap-p');
+          if (isCapE) tile.classList.add('cap-e');
           if (reachable.has(`${x},${y}`)) tile.classList.add('move-ok');
 
           const u = unitAt(x, y);
@@ -923,7 +933,7 @@
 
           const mark = document.createElement('span');
           mark.className = 't-mark';
-          mark.textContent = t === 'mountain' ? '▲' : (x === state.capEnemy.x && y === state.capEnemy.y ? '⚑' : '');
+          mark.textContent = t === 'mountain' ? '▲' : (isCapE ? '⚑' : (isCapP ? '🏠' : ''));
           tile.appendChild(mark);
 
           if (u) {
