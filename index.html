@@ -263,6 +263,7 @@
   </div>
 
   <script>
+    window.addEventListener('error', e => alert(e.message + ' @' + e.lineno)); 
     const SAVE_KEY = 'tactics4_save_v1';
     const SIZE = 6;
     const ENEMY_CAP = 4;
