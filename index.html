@@ -1,4 +1,4 @@
-<!-- Tactics 4 v23 | SaveKey: tactics4_save_v23 -->
+<!-- Tactics 4 v24 | SaveKey: tactics4_save_v24 -->
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -133,7 +133,7 @@
     <div class="sub-hud">
       <span id="hudReinforce">増援: -</span>
       <span id="hudCities">拠点: 0/3 (+2★/T)</span>
-      <span class="ver-tag" id="hudVersion">v23</span>
+      <span class="ver-tag" id="hudVersion">v24</span>
     </div>
     <div class="inspector" id="inspector">
       <span class="muted">🏠💠出陣(防+1) / 🏛🟥奪取(+1★) / ⚑占領勝利</span>
@@ -166,8 +166,8 @@
   <script>
     // === [A-CONFIG] BALANCE & CONSTANTS (よく書き換える) ===
     const CONFIG = {
-      VERSION: 'v23',
-      SAVE_KEY: 'tactics4_save_v23',
+      VERSION: 'v24',
+      SAVE_KEY: 'tactics4_save_v24',
       SIZE: 9,
       ENEMY_CAP: 5,
       ROSTER_CAP: 4,
@@ -598,6 +598,7 @@
         const base = getBaseStats(e);
 
         let movedThisTurn = false;
+        let attackedThisTurn = false;
         if (manhattan(e, nearest) > getEffectiveRange(e)) {
           const candMap = computeReachableMap(e.x, e.y, e.mov, 'p');
           let bestPos = { x: e.x, y: e.y }, bestScore = manhattan(e, nearest) * 10 - (tileAt(e.x, e.y) === 'mountain' ? 2 : 0);
@@ -617,6 +618,12 @@
         const canAttackNow = !movedThisTurn || base.canMoveAfterAtk;
         if (canAttackNow && manhattan(e, nearest) <= getEffectiveRange(e)) {
           resolveCombat(e, nearest, { markPlayerActed: false });
+          attackedThisTurn = true;
+        }
+
+        if (e.onBoard && !movedThisTurn && !attackedThisTurn) {
+          const healed = healUnitByRatio(e, CONFIG.WAIT_HEAL_RATE);
+          if (healed > 0) addLog(`${unitTag(e)} が未行動のまま終了 (HP+${healed})`);
         }
       }
     }
