@@ -18,6 +18,8 @@
       --mountain: #4c463d;
       --capital-p: #1f4e78;
       --capital-e: #6b2532;
+      --city-neutral: #3a3f4b;
+      --city-player: #1d5b6e;
       --move: rgba(77, 163, 255, 0.35);
       --atk: rgba(255, 92, 108, 0.42);
       --border: #324056;
@@ -101,6 +103,8 @@
       cursor: pointer;
     }
     .tile.mountain { background: var(--mountain); }
+    .tile.city-neutral { box-shadow: inset 0 0 0 2px var(--accent); background: var(--city-neutral); }
+    .tile.city-player { box-shadow: inset 0 0 0 2px #5eead4; background: var(--city-player); }
     .tile.cap-p { box-shadow: inset 0 0 0 2px var(--player); background: var(--capital-p); }
     .tile.cap-e { box-shadow: inset 0 0 0 2px var(--enemy); background: var(--capital-e); }
     .tile.move-ok { box-shadow: inset 0 0 0 2px #7cc4ff; background: var(--move); }
@@ -111,7 +115,7 @@
       top: 2px;
       left: 3px;
       font-size: 9px;
-      opacity: 0.9;
+      opacity: 0.92;
     }
     .unit {
       width: 90%;
@@ -215,6 +219,19 @@
       gap: 6px;
     }
     .lv-title { font-size: 12px; font-weight: 700; }
+    .spawn-picker {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .spawn-picker button {
+      font-size: 11px;
+      padding: 6px 8px;
+    }
+    .spawn-picker button.active-spawn {
+      outline: 2px solid var(--accent);
+      background: #2b4a6f;
+    }
   </style>
 </head>
 <body>
@@ -227,10 +244,10 @@
     </div>
     <div class="sub-hud">
       <span id="hudReinforce">増援: -</span>
-      <span id="hudBonusRule">拠点: 🏠出陣 / ⚑占領勝利</span>
+      <span id="hudCities">拠点: 0/0 (+2★/T)</span>
     </div>
     <div class="inspector" id="inspector">
-      <span class="muted">ユニットまたは🏠拠点（生産）をタップ</span>
+      <span class="muted">🏠💠出陣(防+1) / 🏛中立占領(+1★) / ⚑占領勝利</span>
     </div>
 
     <div class="board" id="board"></div>
@@ -263,7 +280,7 @@
   </div>
 
   <script>
-    const SAVE_KEY = 'tactics4_save_v1';
+    const SAVE_KEY = 'tactics4_save_v3';
     const SIZE = 6;
     const ENEMY_CAP = 4;
 
@@ -308,6 +325,7 @@
         roster: [u1, u2],
         enemies: [],
         tiles: [],
+        cities: [],
         capPlayer: { x: 0, y: 5 },
         capEnemy: { x: 5, y: 0 },
         reinforce: {
@@ -329,6 +347,7 @@
       s.reinforce = { ...base.reinforce, ...(raw.reinforce || {}) };
       s.roster = Array.isArray(raw.roster) ? raw.roster.slice(0, 4) : base.roster;
       s.enemies = Array.isArray(raw.enemies) ? raw.enemies : [];
+      s.cities = Array.isArray(raw.cities) ? raw.cities : [];
       s.logs = Array.isArray(raw.logs) ? raw.logs : [];
       return s;
     }
@@ -360,6 +379,77 @@
       targetState.logs = targetState.logs.slice(0, 30);
     }
 
+    function placeNeutralCities(s) {
+      const count = 2;
+      const candidates = [];
+      for (let y = 1; y < SIZE - 1; y++) {
+        for (let x = 1; x < SIZE - 1; x++) {
+          if (x === s.capPlayer.x && y === s.capPlayer.y) continue;
+          if (x === s.capEnemy.x && y === s.capEnemy.y) continue;
+          candidates.push({ x, y });
+        }
+      }
+      candidates.sort(() => Math.random() - 0.5);
+      const picked = [];
+      for (const c of candidates) {
+        if (picked.every(p => Math.abs(p.x - c.x) + Math.abs(p.y - c.y) >= 2)) {
+          picked.push({ x: c.x, y: c.y, owner: 'neutral' });
+          s.tiles[c.y][c.x] = 'plain';
+          if (picked.length >= count) break;
+        }
+      }
+      s.cities = picked;
+    }
+
+    function cityAt(x, y) {
+      return state.cities.find(c => c.x === x && c.y === y) || null;
+    }
+
+    function isFortressAt(x, y) {
+      if (x === state.capPlayer.x && y === state.capPlayer.y) return true;
+      if (x === state.capEnemy.x && y === state.capEnemy.y) return true;
+      return !!cityAt(x, y);
+    }
+
+    function getPlayerSpawnBases() {
+      const bases = [
+        { x: state.capPlayer.x, y: state.capPlayer.y, label: '🏠本拠', occupied: !!unitAt(state.capPlayer.x, state.capPlayer.y) }
+      ];
+      state.cities.forEach((c, idx) => {
+        if (c.owner === 'p') {
+          bases.push({
+            x: c.x,
+            y: c.y,
+            label: `💠拠点${idx + 1}(${c.x + 1},${c.y + 1})`,
+            occupied: !!unitAt(c.x, c.y)
+          });
+        }
+      });
+      return bases;
+    }
+
+    function isPlayerSpawnTile(x, y) {
+      return getPlayerSpawnBases().some(b => b.x === x && b.y === y);
+    }
+
+    function captureCityIfNeeded(unit) {
+      if (!unit || !unit.onBoard) return;
+      const c = cityAt(unit.x, unit.y);
+      if (!c) return;
+      if (unit.side === 'p' && c.owner !== 'p') {
+        c.owner = 'p';
+        addLog(`中立拠点(${c.x + 1},${c.y + 1})を制圧 (+1★/T・出陣可)`);
+      } else if (unit.side === 'e' && c.owner === 'p') {
+        c.owner = 'neutral';
+        addLog(`拠点(${c.x + 1},${c.y + 1})が中立化`);
+      }
+    }
+
+    function calcTurnIncome() {
+      const ownedCities = state.cities.filter(c => c.owner === 'p').length;
+      return 2 + ownedCities;
+    }
+
     function generateStage(s, isInitialNewGame = false) {
       s.turn = 1;
       s.maxTurn = 12 + Math.floor((s.stage - 1) / 3) * 2;
@@ -376,6 +466,8 @@
           return r < 0.24 ? 'mountain' : 'plain';
         })
       );
+
+      placeNeutralCities(s);
 
       s.roster.forEach(u => {
         u.onBoard = false;
@@ -428,7 +520,8 @@
     }
 
     function calcDamage(attacker, defender) {
-      const defTerrainBonus = tileAt(defender.x, defender.y) === 'mountain' ? 1 : 0;
+      const t = tileAt(defender.x, defender.y);
+      const defTerrainBonus = (t === 'mountain' || isFortressAt(defender.x, defender.y)) ? 1 : 0;
       return Math.max(1, attacker.atk - defTerrainBonus);
     }
 
@@ -444,533 +537,4 @@
 
       const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
       while (queue.length) {
-        const cur = queue.shift();
-        for (const [dx, dy] of dirs) {
-          const nx = cur.x + dx, ny = cur.y + dy;
-          if (nx < 0 || ny < 0 || nx >= SIZE || ny >= SIZE) continue;
-          const occ = unitAt(nx, ny);
-          if (occ && occ.side === blockingSide) continue;
-          const cost = tileAt(nx, ny) === 'mountain' ? 2 : 1;
-          const nRem = cur.rem - cost;
-          if (nRem < 0) continue;
-          const key = `${nx},${ny}`;
-          if ((best.get(key) ?? -1) < nRem) {
-            best.set(key, nRem);
-            queue.push({ x: nx, y: ny, rem: nRem });
-            if (!occ) reachableTiles.set(key, nRem);
-          }
-        }
-      }
-      return reachableTiles;
-    }
-
-    function computeTargets(u) {
-      reachable.clear();
-      attackable.clear();
-      if (!u || !u.onBoard || u.side !== 'p') return;
-
-      const base = BASE_STATS[u.type];
-      const canMove = !u.moved && !(u.attacked && !base.canMoveAfterAtk) && !u.acted;
-      if (canMove) {
-        const startMov = u.mov + u.bonusMovNext;
-        reachable = computeReachableMap(u.x, u.y, startMov, 'e');
-      }
-
-      const canAtk = !u.attacked && !(u.moved && !base.canMoveAfterAtk);
-      if (canAtk) {
-        const rng = u.rng + (tileAt(u.x, u.y) === 'mountain' ? 1 : 0);
-        for (const e of state.enemies) {
-          if (!e.onBoard) continue;
-          if (manhattan(u, e) <= rng) attackable.add(e.id);
-        }
-      }
-    }
-
-    function selectUnit(u) {
-      selectedId = u ? u.id : null;
-      computeTargets(u);
-      render();
-    }
-
-    function onTileClick(x, y) {
-      const sel = allUnits().find(u => u.id === selectedId);
-      const clickedUnit = unitAt(x, y);
-
-      if (sel && sel.side === 'p') {
-        const key = `${x},${y}`;
-        if (clickedUnit && clickedUnit.side === 'e' && attackable.has(clickedUnit.id)) {
-          performAttack(sel, clickedUnit);
-          return;
-        }
-        if (!clickedUnit && reachable.has(key)) {
-          sel.x = x;
-          sel.y = y;
-          sel.moved = true;
-          sel.bonusMovNext = 0;
-          if (x === state.capEnemy.x && y === state.capEnemy.y) {
-            winStage();
-            return;
-          }
-          const rng = sel.rng + (tileAt(sel.x, sel.y) === 'mountain' ? 1 : 0);
-          const hasTarget = state.enemies.some(e => e.onBoard && manhattan(sel, e) <= rng);
-          if (sel.attacked || !hasTarget) {
-            sel.acted = true;
-            selectUnit(null);
-          } else {
-            selectUnit(sel);
-          }
-          saveState();
-          return;
-        }
-      }
-
-      if (clickedUnit && clickedUnit.side === 'p') {
-        selectUnit(clickedUnit);
-      } else if (!clickedUnit && x === state.capPlayer.x && y === state.capPlayer.y) {
-        openDeployModal();
-      } else {
-        selectUnit(null);
-      }
-    }
-
-    function performAttack(atkU, defU) {
-      const dmg = calcDamage(atkU, defU);
-      defU.hp -= dmg;
-      atkU.attacked = true;
-      atkU.bonusMovNext = 0;
-      addLog(`${BASE_STATS[atkU.type].name}Lv${atkU.lv} → 敵Lv${defU.lv} に ${dmg}ダメ`);
-
-      if (defU.hp <= 0) {
-        defU.onBoard = false;
-        addLog(`敵Lv${defU.lv} を撃破`);
-      } else {
-        const rng = defU.rng + (tileAt(defU.x, defU.y) === 'mountain' ? 1 : 0);
-        if (manhattan(defU, atkU) <= rng) {
-          const rDmg = calcDamage(defU, atkU);
-          atkU.hp -= rDmg;
-          addLog(`反撃! 敵Lv${defU.lv} → ${BASE_STATS[atkU.type].name}Lv${atkU.lv} に ${rDmg}ダメ`);
-          if (atkU.hp <= 0) {
-            handlePlayerLoss(atkU);
-            if (state.roster.filter(u => u.onBoard).length === 0) {
-              gameOver('自軍全滅');
-              return;
-            }
-            selectUnit(null);
-            saveState();
-            return;
-          }
-        }
-      }
-
-      const base = BASE_STATS[atkU.type];
-      if (!base.canMoveAfterAtk || atkU.moved) {
-        atkU.acted = true;
-        selectUnit(null);
-      } else {
-        selectUnit(atkU);
-      }
-      saveState();
-    }
-
-    function handlePlayerLoss(u) {
-      u.onBoard = false;
-      const idx = state.roster.findIndex(r => r.id === u.id);
-      if (idx !== -1) state.roster.splice(idx, 1);
-      addLog(`${BASE_STATS[u.type].name}Lv${u.lv} がロスト`);
-    }
-
-    function actionWait() {
-      const sel = state.roster.find(u => u.id === selectedId && u.onBoard);
-      if (!sel || sel.acted) return;
-      sel.bonusMovNext = 1;
-      sel.moved = true;
-      sel.attacked = true;
-      sel.acted = true;
-      addLog(`${BASE_STATS[sel.type].name}Lv${sel.lv} が待機 (次移+1)`);
-      selectUnit(null);
-      saveState();
-    }
-
-    function openLvUpModal() {
-      if (state.lvUpUsedThisTurn) return;
-      const candidates = state.roster.filter(u => u.onBoard && state.star >= lvUpCost(u));
-      if (!candidates.length) {
-        openModal('LvUP不可', '盤面上の自軍で★が足りません。', [{ label: '閉じる', fn: closeModal }]);
-        return;
-      }
-      const box = document.getElementById('modalBox');
-      box.innerHTML = `<h3>LvUP選択 (1ターン1回・全回復)</h3><p>強化するユニットと項目を選んでください。</p>`;
-      candidates.forEach(u => {
-        const cost = lvUpCost(u);
-        const card = document.createElement('div');
-        card.className = 'lv-card';
-        card.innerHTML = `<div class="lv-title">${BASE_STATS[u.type].name} Lv.${u.lv} → Lv.${u.lv + 1} (★${cost})</div>`;
-        const row = document.createElement('div');
-        row.className = 'row';
-        const options = [
-          { label: `攻 ${u.atk}→${u.atk + 1}`, stat: 'atk' },
-          { label: `HP ${u.maxHp}→${u.maxHp + 5}`, stat: 'hp' },
-          u.type === 'melee'
-            ? { label: `移 ${u.mov}→${u.mov + 1}`, stat: 'mov' }
-            : { label: `射 ${u.rng}→${u.rng + 1}`, stat: 'rng' }
-        ];
-        options.forEach(opt => {
-          const btn = document.createElement('button');
-          btn.textContent = opt.label;
-          btn.onclick = () => {
-            state.star -= cost;
-            u.lv += 1;
-            u.maxHp += opt.stat === 'hp' ? 5 : 3;
-            u.hp = u.maxHp;
-            if (opt.stat === 'atk') u.atk += 1;
-            if (opt.stat === 'mov') u.mov += 1;
-            if (opt.stat === 'rng') u.rng += 1;
-            state.lvUpUsedThisTurn = true;
-            addLog(`${BASE_STATS[u.type].name}Lv${u.lv} に強化 (${opt.label}・全回復)`);
-            closeModal();
-            selectUnit(u);
-            saveState();
-          };
-          row.appendChild(btn);
-        });
-        card.appendChild(row);
-        box.appendChild(card);
-      });
-      const cancel = document.createElement('button');
-      cancel.textContent = 'キャンセル';
-      cancel.onclick = closeModal;
-      box.appendChild(cancel);
-      document.getElementById('modalBackdrop').classList.add('open');
-    }
-
-    function openDeployModal() {
-      const capOccupied = !!unitAt(state.capPlayer.x, state.capPlayer.y);
-      const bench = state.roster.filter(u => !u.onBoard);
-      const box = document.getElementById('modalBox');
-      box.innerHTML = `<h3>🏠 生産拠点 出陣 (★${state.star})</h3>`;
-      if (capOccupied) {
-        box.innerHTML += `<p>拠点上にユニットがいるため出陣・雇用できません。</p>`;
-      }
-      if (!bench.length) {
-        box.innerHTML += `<p>控えユニットはいません。</p>`;
-      } else {
-        bench.forEach(u => {
-          const cost = deployCost(u);
-          const btn = document.createElement('button');
-          btn.disabled = state.star < cost || capOccupied;
-          btn.textContent = `${BASE_STATS[u.type].name}Lv${u.lv} (HP${u.maxHp}/攻${u.atk}) 出陣 ★${cost}`;
-          btn.onclick = () => {
-            state.star -= cost;
-            u.onBoard = true;
-            u.x = state.capPlayer.x;
-            u.y = state.capPlayer.y;
-            u.hp = u.maxHp;
-            u.moved = false; u.attacked = false; u.acted = false; u.bonusMovNext = 0;
-            addLog(`${BASE_STATS[u.type].name}Lv${u.lv} が拠点から出陣`);
-            closeModal();
-            selectUnit(u);
-            saveState();
-          };
-          box.appendChild(btn);
-        });
-      }
-
-      if (state.roster.length < 4) {
-        ['melee', 'ranged'].forEach(type => {
-          const cost = 2;
-          const btn = document.createElement('button');
-          btn.disabled = state.star < cost || capOccupied;
-          btn.textContent = `新兵${BASE_STATS[type].name}Lv1 雇用＆出陣 ★${cost}`;
-          btn.onclick = () => {
-            state.star -= cost;
-            const nu = makeUnit('p_' + Date.now(), 'p', type, 1);
-            nu.onBoard = true;
-            nu.x = state.capPlayer.x;
-            nu.y = state.capPlayer.y;
-            state.roster.push(nu);
-            addLog(`新兵${BASE_STATS[type].name}Lv1 を拠点で雇用`);
-            closeModal();
-            selectUnit(nu);
-            saveState();
-          };
-          box.appendChild(btn);
-        });
-      }
-
-      const close = document.createElement('button');
-      close.textContent = '閉じる';
-      close.onclick = closeModal;
-      box.appendChild(close);
-      document.getElementById('modalBackdrop').classList.add('open');
-    }
-
-    function endPlayerTurn() {
-      selectUnit(null);
-      runEnemyTurn();
-
-      if (state.roster.filter(u => u.onBoard).length === 0) {
-        gameOver('自軍全滅');
-        return;
-      }
-
-      state.turn += 1;
-      if (state.turn > state.maxTurn) {
-        gameOver('ターン上限超過');
-        return;
-      }
-
-      const income = 2;
-      state.star += income;
-      state.lvUpUsedThisTurn = false;
-      state.roster.forEach(u => {
-        u.moved = false;
-        u.attacked = false;
-        u.acted = false;
-      });
-      addLog(`自軍T${state.turn} 開始 (+${income}★)`);
-      saveState();
-      render();
-    }
-
-    function runEnemyTurn() {
-      const r = state.reinforce;
-      if (r.cooldown > 0) {
-        r.cooldown -= 1;
-      } else {
-        r.turnsSince += 1;
-        let shouldSpawn = false;
-        let isIrregular = false;
-
-        if (r.pendingIrregularCheck && r.turnsSince === 2 && !r.irregularUsed) {
-          r.pendingIrregularCheck = false;
-          if (Math.random() < 0.45) {
-            shouldSpawn = true;
-            isIrregular = true;
-            r.irregularUsed = true;
-            r.cooldown = 4;
-          }
-        } else if (r.turnsSince >= r.nextTarget) {
-          shouldSpawn = true;
-        }
-
-        const activeEnemies = state.enemies.filter(e => e.onBoard).length;
-        if (shouldSpawn && activeEnemies < ENEMY_CAP && !unitAt(state.capEnemy.x, state.capEnemy.y)) {
-          const maxPlayerLv = Math.max(1, ...state.roster.map(u => u.lv));
-          const lv = maxPlayerLv + 1;
-          const type = Math.random() < 0.55 ? 'melee' : 'ranged';
-          const eu = makeUnit('e_' + Date.now() + '_' + Math.random().toString(36).slice(2,5), 'e', type, lv);
-          eu.onBoard = true;
-          eu.x = state.capEnemy.x;
-          eu.y = state.capEnemy.y;
-          state.enemies.push(eu);
-          addLog(`${isIrregular ? '奇襲増援' : '増援'} 敵Lv${lv} 出現`);
-          r.turnsSince = 0;
-          if (!isIrregular) {
-            r.pendingIrregularCheck = true;
-            r.nextTarget = Math.max(2, 3 + (Math.floor(Math.random() * 3) - 1));
-          }
-        }
-      }
-
-      for (const e of state.enemies) {
-        if (!e.onBoard) continue;
-        const targets = state.roster.filter(u => u.onBoard);
-        if (!targets.length) break;
-        targets.sort((a, b) => manhattan(e, a) - manhattan(e, b));
-        const nearest = targets[0];
-        const rng = e.rng + (tileAt(e.x, e.y) === 'mountain' ? 1 : 0);
-
-        if (manhattan(e, nearest) > rng) {
-          const steps = e.mov + e.bonusMovNext;
-          e.bonusMovNext = 0;
-          const candMap = computeReachableMap(e.x, e.y, steps, 'p');
-          let bestPos = { x: e.x, y: e.y };
-          let bestScore = manhattan(e, nearest) * 10 - (tileAt(e.x, e.y) === 'mountain' ? 2 : 0);
-
-          for (const key of candMap.keys()) {
-            const [nx, ny] = key.split(',').map(Number);
-            const dist = manhattan({ x: nx, y: ny }, nearest);
-            const mtnBonus = tileAt(nx, ny) === 'mountain' ? 2 : 0;
-            const score = dist * 10 - mtnBonus;
-            if (score < bestScore) {
-              bestScore = score;
-              bestPos = { x: nx, y: ny };
-            }
-          }
-          e.x = bestPos.x;
-          e.y = bestPos.y;
-        }
-
-        const rngAfter = e.rng + (tileAt(e.x, e.y) === 'mountain' ? 1 : 0);
-        if (manhattan(e, nearest) <= rngAfter) {
-          const dmg = calcDamage(e, nearest);
-          nearest.hp -= dmg;
-          addLog(`敵Lv${e.lv} → ${BASE_STATS[nearest.type].name}Lv${nearest.lv} に ${dmg}ダメ`);
-          if (nearest.hp <= 0) {
-            handlePlayerLoss(nearest);
-          }
-        }
-      }
-    }
-
-    function winStage() {
-      const remainingTurns = Math.max(0, state.maxTurn - state.turn);
-      const baseClear = 6;
-      const earlyBonus = remainingTurns * 2;
-      state.star += baseClear + earlyBonus;
-
-      openModal(
-        `STAGE ${state.stage} クリア`,
-        `基本報酬: +${baseClear}★<br>早期クリアボーナス (残${remainingTurns}T): +${earlyBonus}★<br>所持★: ${state.star}`,
-        [{
-          label: '次ステージへ',
-          fn: () => {
-            closeModal();
-            state.stage += 1;
-            generateStage(state, false);
-            render();
-          }
-        }]
-      );
-      saveState();
-    }
-
-    function gameOver(reason) {
-      openModal(
-        '作戦失敗',
-        `${reason}。新マップでステージ${state.stage}を再生成します。`,
-        [{
-          label: '再生成してやり直す',
-          fn: () => {
-            closeModal();
-            generateStage(state, false);
-            render();
-          }
-        }]
-      );
-    }
-
-    function restartStage() {
-      generateStage(state, false);
-      render();
-    }
-
-    function resetSave() {
-      localStorage.removeItem(SAVE_KEY);
-      state = defaultState();
-      generateStage(state, true);
-      render();
-    }
-
-    function openModal(title, htmlMsg, buttons) {
-      const box = document.getElementById('modalBox');
-      box.innerHTML = `<h3>${title}</h3><p>${htmlMsg}</p>`;
-      buttons.forEach(b => {
-        const btn = document.createElement('button');
-        btn.className = 'primary';
-        btn.textContent = b.label;
-        btn.onclick = b.fn;
-        box.appendChild(btn);
-      });
-      document.getElementById('modalBackdrop').classList.add('open');
-    }
-
-    function closeModal() {
-      document.getElementById('modalBackdrop').classList.remove('open');
-    }
-
-    function renderInspector() {
-      const el = document.getElementById('inspector');
-      const sel = allUnits().find(u => u.id === selectedId);
-      if (!sel) {
-        const capOccupied = !!unitAt(state.capPlayer.x, state.capPlayer.y);
-        el.innerHTML = `<span class="muted">🏠拠点(${capOccupied ? '占有中' : '出陣可'}) / ⚑占領で勝利</span>`;
-        return;
-      }
-      const t = tileAt(sel.x, sel.y);
-      const rngEff = sel.rng + (t === 'mountain' ? 1 : 0);
-      const sideLabel = sel.side === 'p' ? '自軍' : '敵';
-      const bonusText = sel.bonusMovNext > 0 ? ` 待機+${sel.bonusMovNext}` : '';
-      el.innerHTML = `
-        <span><strong>${sideLabel} ${BASE_STATS[sel.type].name}Lv.${sel.lv}</strong> HP ${sel.hp}/${sel.maxHp} 攻${sel.atk} 移${sel.mov}${bonusText} 射${rngEff}</span>
-        <span class="muted">${t === 'mountain' ? '山(防+1/射+1)' : '平地'}</span>
-      `;
-    }
-
-    function render() {
-      document.getElementById('hudStage').textContent = state.stage;
-      document.getElementById('hudStar').textContent = state.star;
-      document.getElementById('hudTurn').textContent = `${state.turn}/${state.maxTurn}`;
-      document.getElementById('hudLvUp').textContent = state.lvUpUsedThisTurn ? '済' : '可';
-      document.getElementById('hudReinforce').textContent =
-        state.reinforce.cooldown > 0
-          ? `増援CT: ${state.reinforce.cooldown}T`
-          : `増援: ${state.reinforce.turnsSince}/${state.reinforce.nextTarget}T`;
-
-      const selPlayer = state.roster.find(u => u.id === selectedId && u.onBoard);
-      document.getElementById('btnWait').disabled = !selPlayer || selPlayer.acted;
-      document.getElementById('btnLvUp').disabled = state.lvUpUsedThisTurn;
-      document.getElementById('btnDeploy').disabled = !!unitAt(state.capPlayer.x, state.capPlayer.y);
-
-      renderInspector();
-
-      const board = document.getElementById('board');
-      board.innerHTML = '';
-      for (let y = 0; y < SIZE; y++) {
-        for (let x = 0; x < SIZE; x++) {
-          const tile = document.createElement('div');
-          const t = state.tiles[y][x];
-          tile.className = `tile ${t}`;
-          const isCapP = x === state.capPlayer.x && y === state.capPlayer.y;
-          const isCapE = x === state.capEnemy.x && y === state.capEnemy.y;
-          if (isCapP) tile.classList.add('cap-p');
-          if (isCapE) tile.classList.add('cap-e');
-          if (reachable.has(`${x},${y}`)) tile.classList.add('move-ok');
-
-          const u = unitAt(x, y);
-          if (u && attackable.has(u.id)) tile.classList.add('atk-ok');
-          if (u && u.id === selectedId) tile.classList.add('selected');
-
-          const mark = document.createElement('span');
-          mark.className = 't-mark';
-          mark.textContent = t === 'mountain' ? '▲' : (isCapE ? '⚑' : (isCapP ? '🏠' : ''));
-          tile.appendChild(mark);
-
-          if (u) {
-            const el = document.createElement('div');
-            el.className = `unit ${u.side}${u.side === 'p' && u.acted ? ' done' : ''}`;
-            el.innerHTML = `<span class="lv">${u.side === 'p' ? BASE_STATS[u.type].name : '敵'}L${u.lv}</span><span class="hp">${u.hp}</span>`;
-            tile.appendChild(el);
-          }
-
-          tile.onclick = () => onTileClick(x, y);
-          board.appendChild(tile);
-        }
-      }
-
-      const roster = document.getElementById('roster');
-      roster.innerHTML = '';
-      for (let i = 0; i < 4; i++) {
-        const u = state.roster[i];
-        const slot = document.createElement('div');
-        slot.className = `slot${u && u.id === selectedId ? ' selected-slot' : ''}`;
-        if (!u) {
-          slot.textContent = `枠${i + 1}: 空き`;
-        } else {
-          slot.innerHTML = `<strong>${BASE_STATS[u.type].name} Lv.${u.lv}</strong><span>HP${u.hp}/${u.maxHp} 攻${u.atk} 移${u.mov} 射${u.rng}</span><span>${u.onBoard ? (u.acted ? '行動済' : '出陣中') : `控え(★${deployCost(u)})`}</span>`;
-          if (u.onBoard) {
-            slot.style.cursor = 'pointer';
-            slot.onclick = () => selectUnit(u);
-          }
-        }
-        roster.appendChild(slot);
-      }
-
-      document.getElementById('log').innerHTML = state.logs.join('<br>');
-    }
-
-    state = loadState();
-    render();
-  </script>
-</body>
-</html>
+        const
