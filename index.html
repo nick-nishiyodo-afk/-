@@ -161,7 +161,7 @@
   <script>
     // === [A-CONFIG] BALANCE & CONSTANTS (よく書き換える) ===
     const CONFIG = {
-      SAVE_KEY: 'tactics4_save_v7',
+      SAVE_KEY: 'tactics4_save_v8',
       SIZE: 6,
       ENEMY_CAP: 4,
       ROSTER_CAP: 4,
@@ -213,6 +213,26 @@
       };
     }
 
+    function cloneUnitList(list) {
+      return (Array.isArray(list) ? list : []).map(u => ({ ...u }));
+    }
+
+    function captureStageSnapshot(s) {
+      s.stageSnapshot = {
+        star: s.star,
+        roster: cloneUnitList(s.roster),
+        recruits: cloneUnitList(s.recruits)
+      };
+    }
+
+    function restoreStageSnapshot(s) {
+      const snap = s.stageSnapshot;
+      if (!snap) return;
+      s.star = snap.star;
+      s.roster = cloneUnitList(snap.roster).map(u => ({ ...u, side: 'p', isRecruit: false }));
+      s.recruits = cloneUnitList(snap.recruits).map(u => ({ ...u, side: 'p', isRecruit: true }));
+    }
+
     function defaultState() {
       return {
         stage: 1, star: CONFIG.START_STAR, turn: 1, maxTurn: CONFIG.BASE_MAX_TURN,
@@ -222,6 +242,7 @@
         enemies: [], tiles: [], cities: [],
         capPlayer: { x: 0, y: CONFIG.SIZE - 1 }, capEnemy: { x: CONFIG.SIZE - 1, y: 0 },
         reinforce: { turnsSince: 0, nextTarget: CONFIG.REINFORCE_BASE_TURNS, irregularUsed: false, cooldown: 0, pendingIrregularCheck: false },
+        stageSnapshot: null,
         logs: []
       };
     }
@@ -240,7 +261,8 @@
       s.logs = Array.isArray(raw.logs) ? raw.logs : [];
       const validTiles = Array.isArray(raw.tiles) && raw.tiles.length === CONFIG.SIZE &&
         raw.tiles.every(row => Array.isArray(row) && row.length === CONFIG.SIZE);
-      if (!validTiles) generateStage(s, false, false);
+      if (!validTiles) generateStage(s, false, false, true);
+      else if (!s.stageSnapshot) captureStageSnapshot(s);
       return s;
     }
 
@@ -250,7 +272,7 @@
         if (raw) return normalizeState(JSON.parse(raw));
       } catch (_) {}
       const s = defaultState();
-      generateStage(s, true, false);
+      generateStage(s, true, false, true);
       return s;
     }
 
@@ -329,7 +351,7 @@
 
     function calcTurnIncome() { return CONFIG.BASE_TURN_INCOME + (state.cities || []).filter(c => c.owner === 'p').length * CONFIG.CITY_INCOME; }
 
-    function generateStage(s, isInitialNewGame = false, openInitialModal = true) {
+    function generateStage(s, isInitialNewGame = false, openInitialModal = true, saveSnapshot = true) {
       s.turn = 1;
       s.maxTurn = CONFIG.BASE_MAX_TURN + Math.floor((s.stage - 1) / 3) * 2;
       s.lvUpUsedThisTurn = false;
@@ -347,13 +369,17 @@
       s.recruits.forEach(u => { u.isRecruit = true; u.onBoard = false; u.x = -1; u.y = -1; u.hp = u.maxHp; u.bonusMovNext = 0; u.moved = false; u.attacked = false; u.acted = false; });
       if (!s.roster.length && !s.recruits.length) s.roster.push(makeUnit('p1', 'p', 'melee', 1, false));
 
+      if (saveSnapshot) captureStageSnapshot(s);
+
       const enemyLv = getStageEnemyLv(s.stage);
       s.initialDeployLv = enemyLv;
       const e0 = makeUnit('e_' + Date.now() + '_0', 'e', Math.random() < 0.65 ? 'melee' : 'ranged', enemyLv, false);
       e0.onBoard = true; e0.x = s.capEnemy.x; e0.y = s.capEnemy.y;
       s.enemies = [e0];
       s.reinforce = { turnsSince: 0, nextTarget: 2 + Math.floor(Math.random() * 3), irregularUsed: false, cooldown: 0, pendingIrregularCheck: false };
-      addLog(isInitialNewGame ? `STG${s.stage} 開始。初期出陣を選択（敵Lv${enemyLv}）。` : `STG${s.stage} 再生成。初期出陣を選択（敵Lv${enemyLv}）。`, s);
+      addLog(isInitialNewGame
+        ? `STG${s.stage} 開始。初期出陣を選択（敵Lv${enemyLv}）。`
+        : (saveSnapshot ? `STG${s.stage} 再生成。初期出陣を選択（敵Lv${enemyLv}）。` : `STG${s.stage} 再生成（LvUP・★をステージ開始時に復元）。`), s);
       try { localStorage.setItem(CONFIG.SAVE_KEY, JSON.stringify(s)); } catch (_) {}
       if (openInitialModal && state === s) { selectedId = null; reachable.clear(); attackable.clear(); render(); openDeployModal(null, true); }
     }
@@ -538,7 +564,7 @@
       state.recruits = [];
       state.stage += 1;
       closeModal();
-      generateStage(state, false, true);
+      generateStage(state, false, true, true);
     }
 
     function openCarryoverModal(pool) {
@@ -609,15 +635,19 @@
     }
 
     function gameOver(reason) {
-      openModal('作戦失敗', `${reason}。新マップでステージ${state.stage}を再生成します。`,
-        [{ label: '再生成してやり直す', fn: () => { closeModal(); generateStage(state, false, true); } }]);
+      openModal('作戦失敗', `${reason}。ステージ開始時点の状態に戻して再生成します。`,
+        [{ label: '再生成してやり直す', fn: () => { closeModal(); restoreStageSnapshot(state); generateStage(state, false, true, false); } }]);
     }
 
-    function restartStage() { generateStage(state, false, true); }
+    function restartStage() {
+      restoreStageSnapshot(state);
+      generateStage(state, false, true, false);
+    }
+
     function resetSave() {
       try { localStorage.removeItem(CONFIG.SAVE_KEY); } catch (_) {}
       const errEl = document.getElementById('errBanner'); if (errEl) errEl.style.display = 'none';
-      state = defaultState(); generateStage(state, true, true);
+      state = defaultState(); generateStage(state, true, true, true);
     }
 
     // === [C-JS] UI, MODALS & RENDER ===
@@ -757,7 +787,7 @@
 
     function render() {
       try {
-        if (!state || !Array.isArray(state.tiles) || state.tiles.length !== CONFIG.SIZE) { state = defaultState(); generateStage(state, true, false); }
+        if (!state || !Array.isArray(state.tiles) || state.tiles.length !== CONFIG.SIZE) { state = defaultState(); generateStage(state, true, false, true); }
         document.getElementById('hudStage').textContent = state.stage;
         document.getElementById('hudStar').textContent = state.star;
         document.getElementById('hudTurn').textContent = `${state.turn}/${state.maxTurn}`;
