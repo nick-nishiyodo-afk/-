@@ -47,6 +47,7 @@
       padding: 6px 10px; font-size: 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
     }
     .sub-hud { color: var(--muted); flex-wrap: wrap; }
+    .ver-tag { color: var(--accent); font-weight: 700; }
     .inspector { color: var(--text); min-height: 36px; }
     .inspector .muted { color: var(--muted); }
     .inspector .meta { display: flex; flex-direction: column; gap: 2px; line-height: 1.25; }
@@ -131,6 +132,7 @@
     <div class="sub-hud">
       <span id="hudReinforce">増援: -</span>
       <span id="hudCities">拠点: 0/3 (+2★/T)</span>
+      <span class="ver-tag" id="hudVersion">v20</span>
     </div>
     <div class="inspector" id="inspector">
       <span class="muted">🏠💠出陣(防+1) / 🏛🟥奪取(+1★) / ⚑占領勝利</span>
@@ -163,7 +165,8 @@
   <script>
     // === [A-CONFIG] BALANCE & CONSTANTS (よく書き換える) ===
     const CONFIG = {
-      SAVE_KEY: 'tactics4_save_v19',
+      VERSION: 'v20',
+      SAVE_KEY: 'tactics4_save_v20',
       SIZE: 9,
       ENEMY_CAP: 5,
       ROSTER_CAP: 4,
@@ -471,9 +474,9 @@
 
     function computeTargets(u) {
       reachable.clear(); attackable.clear();
-      if (!u || !u.onBoard || u.side !== 'p') return;
+      if (!u || !u.onBoard || u.side !== 'p' || u.acted) return;
       const base = getBaseStats(u);
-      if (!u.moved && !(u.attacked && !base.canMoveAfterAtk) && !u.acted) {
+      if (!u.moved && !(u.attacked && !base.canMoveAfterAtk)) {
         reachable = computeReachableMap(u.x, u.y, u.mov + u.bonusMovNext, 'e');
       }
       if (!u.attacked && !(u.moved && !base.canMoveAfterAtk)) {
@@ -690,7 +693,7 @@
 
     function onTileClick(x, y) {
       const sel = allUnits().find(u => u.id === selectedId), clickedUnit = unitAt(x, y);
-      if (sel && sel.side === 'p') {
+      if (sel && sel.side === 'p' && !sel.acted) {
         if (clickedUnit && clickedUnit.side === 'e' && attackable.has(clickedUnit.id)) { openCombatPreviewModal(sel, clickedUnit); return; }
         if (!clickedUnit && reachable.has(`${x},${y}`)) {
           sel.x = x; sel.y = y; sel.moved = true; sel.bonusMovNext = 0; captureCityIfNeeded(sel);
@@ -840,6 +843,7 @@
         document.getElementById('hudReinforce').textContent = state.reinforce.cooldown > 0 ? `増援CT: ${state.reinforce.cooldown}T` : `増援: ${state.reinforce.turnsSince}/${state.reinforce.nextTarget}T`;
         const ownedCities = (state.cities || []).filter(c => c.owner === 'p').length;
         document.getElementById('hudCities').textContent = `拠点: ${ownedCities}/${(state.cities || []).length} (+${calcTurnIncome()}★/T)`;
+        document.getElementById('hudVersion').textContent = CONFIG.VERSION;
         document.getElementById('recruitTitle').textContent = `新兵（別枠・${state.recruits.length}/${CONFIG.RECRUIT_CAP}体）`;
         const selPlayer = allPlayerUnits().find(u => u.id === selectedId && u.onBoard);
         document.getElementById('btnWait').disabled = !selPlayer || selPlayer.acted;
