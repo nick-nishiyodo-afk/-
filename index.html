@@ -396,15 +396,14 @@
       const tiles = Array.from({ length: CONFIG.SIZE }, (_, y) =>
         Array.from({ length: CONFIG.SIZE }, (_, x) => {
           if (isCapitalTile(x, y, s)) return 'plain';
-          const adjM = hasAdjacentTerrain(tiles || [], x, y, 'mountain');
-          return Math.random() < (adjM ? CONFIG.TERRAIN_CLUSTER_CHANCE : CONFIG.MOUNTAIN_RATE) ? 'mountain' : 'plain';
+          return Math.random() < CONFIG.MOUNTAIN_RATE ? 'mountain' : 'plain';
         })
       );
-      // 2パス目で隣接クラスタリングを確実に反映
+      // 隣接クラスタリングを反映（山岳発生量の目安は維持）
       for (let y = 0; y < CONFIG.SIZE; y++) {
         for (let x = 0; x < CONFIG.SIZE; x++) {
           if (isCapitalTile(x, y, s)) { tiles[y][x] = 'plain'; continue; }
-          const adjM = [[1,0],[-1,0],[0,1],[0,-1]].some(([dx, dy]) => isInsideBoard(x + dx, y + dy) && tiles[y + dy][x + dx] === 'mountain');
+          const adjM = hasAdjacentTerrain(tiles, x, y, 'mountain');
           if (tiles[y][x] === 'mountain' && !adjM && Math.random() < CONFIG.TERRAIN_CLUSTER_CHANCE) tiles[y][x] = 'plain';
           if (tiles[y][x] === 'plain' && adjM && Math.random() < CONFIG.MOUNTAIN_RATE) tiles[y][x] = 'mountain';
         }
@@ -427,7 +426,7 @@
       let placed = 0;
       for (const c of candidates) {
         if (placed >= CONFIG.RIVER_MAX_COUNT) break;
-        const adjR = [[1,0],[-1,0],[0,1],[0,-1]].some(([dx, dy]) => isInsideBoard(c.x + dx, c.y + dy) && s.tiles[c.y + dy][c.x + dx] === 'river');
+        const adjR = hasAdjacentTerrain(s.tiles, c.x, c.y, 'river');
         if (placed === 0 || adjR || Math.random() > CONFIG.TERRAIN_CLUSTER_CHANCE) {
           s.tiles[c.y][c.x] = 'river';
           placed += 1;
@@ -699,7 +698,6 @@
 
     function tryEnemyBuildBase(e) {
       if (!canBuildBaseAt(e.x, e.y, 'e')) return false;
-      // 前進側（自軍本拠より右・上寄り）のみ許可
       const isForward = (e.x + (CONFIG.SIZE - 1 - e.y)) <= (CONFIG.SIZE + 1);
       if (!isForward) return false;
       const existing = baseAt(e.x, e.y);
