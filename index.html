@@ -161,7 +161,7 @@
   <script>
     // === [A-CONFIG] BALANCE & CONSTANTS (よく書き換える) ===
     const CONFIG = {
-      SAVE_KEY: 'tactics4_save_v9',
+      SAVE_KEY: 'tactics4_save_v10',
       SIZE: 6,
       ENEMY_CAP: 4,
       ROSTER_CAP: 4,
@@ -172,8 +172,8 @@
       CITY_COUNT: 2,
       MOUNTAIN_RATE: 0.24,
       BASE_MAX_TURN: 12,
-      BASE_CLEAR_STAR: 6,
-      EARLY_BONUS_PER_TURN: 2,
+      BASE_CLEAR_STAR: 4,
+      EARLY_BONUS_PER_TURN: 1,
       HIRE_COST: 2,
       WAIT_BONUS_MOV: 1,
       REINFORCE_BASE_TURNS: 3,
@@ -545,7 +545,20 @@
         if (manhattan(e, nearest) <= rngAfter) {
           const dmg = calcDamage(e, nearest); nearest.hp -= dmg;
           addLog(`敵${BASE_STATS[e.type]?.name || '近'}Lv${e.lv} → ${unitPrefix(nearest)}Lv${nearest.lv} に ${dmg}ダメ`);
-          if (nearest.hp <= 0) handlePlayerLoss(nearest);
+          if (nearest.hp <= 0) {
+            handlePlayerLoss(nearest);
+          } else {
+            const pRng = nearest.rng + getMountainRngBonus(nearest);
+            if (manhattan(nearest, e) <= pRng) {
+              const cDmg = calcDamage(nearest, e);
+              e.hp -= cDmg;
+              addLog(`反撃! ${unitPrefix(nearest)}Lv${nearest.lv} → 敵${BASE_STATS[e.type]?.name || '近'}Lv${e.lv} に ${cDmg}ダメ`);
+              if (e.hp <= 0) {
+                e.onBoard = false;
+                addLog(`反撃で敵${BASE_STATS[e.type]?.name || '近'}Lv${e.lv} を撃破`);
+              }
+            }
+          }
         }
       }
     }
