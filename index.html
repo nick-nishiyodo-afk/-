@@ -21,6 +21,7 @@
       --capital-e: #6b2532;
       --city-neutral: #3a3f4b;
       --city-player: #1d5b6e;
+      --city-enemy: #5e2736;
       --move: rgba(77, 163, 255, 0.35);
       --atk: rgba(255, 92, 108, 0.42);
       --border: #324056;
@@ -62,6 +63,7 @@
     .tile.mountain { background: var(--mountain); }
     .tile.city-neutral { box-shadow: inset 0 0 0 1.5px var(--accent); background: var(--city-neutral); }
     .tile.city-player { box-shadow: inset 0 0 0 1.5px #5eead4; background: var(--city-player); }
+    .tile.city-enemy { box-shadow: inset 0 0 0 1.5px var(--enemy); background: var(--city-enemy); }
     .tile.cap-p { box-shadow: inset 0 0 0 1.5px var(--player); background: var(--capital-p); }
     .tile.cap-e { box-shadow: inset 0 0 0 1.5px var(--enemy); background: var(--capital-e); }
     .tile.move-ok { box-shadow: inset 0 0 0 1.5px #7cc4ff; background: var(--move); }
@@ -131,7 +133,7 @@
       <span id="hudCities">拠点: 0/3 (+2★/T)</span>
     </div>
     <div class="inspector" id="inspector">
-      <span class="muted">🏠💠出陣(防+1) / 🏛中立占領(+1★) / ⚑占領勝利</span>
+      <span class="muted">🏠💠出陣(防+1) / 🏛🟥奪取(+1★) / ⚑占領勝利</span>
     </div>
     <div class="board" id="board"></div>
     <div class="panel">
@@ -161,7 +163,7 @@
   <script>
     // === [A-CONFIG] BALANCE & CONSTANTS (よく書き換える) ===
     const CONFIG = {
-      SAVE_KEY: 'tactics4_save_v17',
+      SAVE_KEY: 'tactics4_save_v18',
       SIZE: 9,
       ENEMY_CAP: 5,
       ROSTER_CAP: 4,
@@ -369,8 +371,19 @@
       if (!unit || !unit.onBoard) return;
       const c = cityAt(unit.x, unit.y);
       if (!c) return;
-      if (unit.side === 'p' && c.owner !== 'p') { c.owner = 'p'; addLog(`中立拠点(${c.x + 1},${c.y + 1})を制圧 (+${CONFIG.CITY_INCOME}★/T・出陣可)`); }
-      else if (unit.side === 'e' && c.owner === 'p') { c.owner = 'neutral'; addLog(`拠点(${c.x + 1},${c.y + 1})が中立化`); }
+      if (unit.side === 'p' && c.owner !== 'p') {
+        const prev = c.owner;
+        c.owner = 'p';
+        addLog(prev === 'e'
+          ? `赤軍拠点(${c.x + 1},${c.y + 1})を奪還 (+${CONFIG.CITY_INCOME}★/T・出陣可)`
+          : `中立拠点(${c.x + 1},${c.y + 1})を制圧 (+${CONFIG.CITY_INCOME}★/T・出陣可)`);
+      } else if (unit.side === 'e' && c.owner !== 'e') {
+        const prev = c.owner;
+        c.owner = 'e';
+        addLog(prev === 'p'
+          ? `赤軍が拠点(${c.x + 1},${c.y + 1})を奪取`
+          : `赤軍が中立拠点(${c.x + 1},${c.y + 1})を占拠`);
+      }
     }
 
     function calcTurnIncome() { return CONFIG.BASE_TURN_INCOME + (state.cities || []).filter(c => c.owner === 'p').length * CONFIG.CITY_INCOME; }
@@ -566,7 +579,9 @@
           let bestPos = { x: e.x, y: e.y }, bestScore = manhattan(e, nearest) * 10 - (tileAt(e.x, e.y) === 'mountain' ? 2 : 0);
           for (const key of candMap.keys()) {
             const [nx, ny] = key.split(',').map(Number);
-            const score = manhattan({ x: nx, y: ny }, nearest) * 10 - (tileAt(nx, ny) === 'mountain' ? 2 : 0);
+            const c = cityAt(nx, ny);
+            const cityBonus = c && c.owner !== 'e' ? 8 : 0;
+            const score = manhattan({ x: nx, y: ny }, nearest) * 10 - (tileAt(nx, ny) === 'mountain' ? 2 : 0) - cityBonus;
             if (score < bestScore) { bestScore = score; bestPos = { x: nx, y: ny }; }
           }
           if (bestPos.x !== e.x || bestPos.y !== e.y) {
@@ -800,12 +815,13 @@
         for (let y = 0; y < CONFIG.SIZE; y++) for (let x = 0; x < CONFIG.SIZE; x++) {
           const tile = document.createElement('div'), t = tileAt(x, y); tile.className = `tile ${t}`;
           const isCapP = x === state.capPlayer.x && y === state.capPlayer.y, isCapE = x === state.capEnemy.x && y === state.capEnemy.y, city = cityAt(x, y);
-          if (isCapP) tile.classList.add('cap-p'); if (isCapE) tile.classList.add('cap-e'); if (city) tile.classList.add(city.owner === 'p' ? 'city-player' : 'city-neutral');
+          if (isCapP) tile.classList.add('cap-p'); if (isCapE) tile.classList.add('cap-e');
+          if (city) tile.classList.add(city.owner === 'p' ? 'city-player' : (city.owner === 'e' ? 'city-enemy' : 'city-neutral'));
           if (reachable.has(`${x},${y}`)) tile.classList.add('move-ok');
           const u = unitAt(x, y);
           if (u && attackable.has(u.id)) tile.classList.add('atk-ok'); if (u && u.id === selectedId) tile.classList.add('selected');
           const mark = document.createElement('span'); mark.className = 't-mark';
-          mark.textContent = isCapE ? '⚑' : (isCapP ? '🏠' : (city ? (city.owner === 'p' ? '💠' : '🏛') : (t === 'mountain' ? '▲' : '')));
+          mark.textContent = isCapE ? '⚑' : (isCapP ? '🏠' : (city ? (city.owner === 'p' ? '💠' : (city.owner === 'e' ? '🟥' : '🏛')) : (t === 'mountain' ? '▲' : '')));
           tile.appendChild(mark);
           if (u) {
             const el = document.createElement('div');
