@@ -263,7 +263,6 @@
   </div>
 
   <script>
-    window.addEventListener('error', e => alert(e.message + ' @' + e.lineno)); 
     const SAVE_KEY = 'tactics4_save_v1';
     const SIZE = 6;
     const ENEMY_CAP = 4;
@@ -291,13 +290,10 @@
       };
     }
 
-let state = null;
-let selectedId = null;
-let reachable = new Map();
-let attackable = new Set();
-
-    state = loadState();
-
+    let state = null;
+    let selectedId = null;
+    let reachable = new Map();
+    let attackable = new Set();
 
     function defaultState() {
       const u1 = makeUnit('p1', 'p', 'melee', 1);
@@ -353,12 +349,15 @@ let attackable = new Set();
     }
 
     function saveState() {
+      if (!state) return;
       try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (_) {}
     }
 
-    function addLog(msg) {
-      state.logs.unshift(`[T${state.turn}] ${msg}`);
-      state.logs = state.logs.slice(0, 30);
+    function addLog(msg, targetState = state) {
+      if (!targetState) return;
+      if (!Array.isArray(targetState.logs)) targetState.logs = [];
+      targetState.logs.unshift(`[T${targetState.turn}] ${msg}`);
+      targetState.logs = targetState.logs.slice(0, 30);
     }
 
     function generateStage(s, isInitialNewGame = false) {
@@ -409,8 +408,8 @@ let attackable = new Set();
         pendingIrregularCheck: false
       };
 
-      addLog(isInitialNewGame ? `STG${s.stage} 開始。敵Lv${enemyLv}が出現。` : `STG${s.stage} 盤面再生成。`);
-      saveState();
+      addLog(isInitialNewGame ? `STG${s.stage} 開始。敵Lv${enemyLv}が出現。` : `STG${s.stage} 盤面再生成。`, s);
+      try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (_) {}
     }
 
     function deployCost(u) { return u.lv * 2; }
@@ -960,6 +959,7 @@ let attackable = new Set();
       document.getElementById('log').innerHTML = state.logs.join('<br>');
     }
 
+    state = loadState();
     render();
   </script>
 </body>
