@@ -161,7 +161,7 @@
   <script>
     // === [A-CONFIG] BALANCE & CONSTANTS (よく書き換える) ===
     const CONFIG = {
-      SAVE_KEY: 'tactics4_save_v10',
+      SAVE_KEY: 'tactics4_save_v11',
       SIZE: 6,
       ENEMY_CAP: 4,
       ROSTER_CAP: 4,
@@ -325,13 +325,13 @@
     function tileAt(x, y) { return state.tiles?.[y]?.[x] || 'plain'; }
     function manhattan(a, b) { return Math.abs(a.x - b.x) + Math.abs(a.y - b.y); }
 
-    function isAdjacentToMeleeSide(x, y, targetSide) {
+    function isAdjacentToSide(x, y, targetSide) {
       const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
       for (const [dx, dy] of dirs) {
         const nx = x + dx, ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= CONFIG.SIZE || ny >= CONFIG.SIZE) continue;
         const occ = unitAt(nx, ny);
-        if (occ && occ.side === targetSide && occ.type === 'melee') return true;
+        if (occ && occ.side === targetSide) return true;
       }
       return false;
     }
@@ -417,7 +417,7 @@
       const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
       while (queue.length) {
         const cur = queue.shift();
-        if (CONFIG.ZOC_ENABLED && (cur.x !== startX || cur.y !== startY) && isAdjacentToMeleeSide(cur.x, cur.y, enemySide)) {
+        if (CONFIG.ZOC_ENABLED && (cur.x !== startX || cur.y !== startY) && isAdjacentToSide(cur.x, cur.y, enemySide)) {
           continue;
         }
         for (const [dx, dy] of dirs) {
@@ -431,7 +431,7 @@
           if ((best.get(key) ?? -1) < nRem) {
             best.set(key, nRem);
             if (!occ) reachableTiles.set(key, nRem);
-            const lockedByZoc = CONFIG.ZOC_ENABLED && !occ && isAdjacentToMeleeSide(nx, ny, enemySide);
+            const lockedByZoc = CONFIG.ZOC_ENABLED && !occ && isAdjacentToSide(nx, ny, enemySide);
             if (!lockedByZoc && nRem > 0) queue.push({ x: nx, y: ny, rem: nRem });
           }
         }
@@ -788,7 +788,7 @@
       const sel = allUnits().find(u => u.id === selectedId);
       if (!sel) {
         const freeBases = getPlayerSpawnBases().filter(b => !b.occupied).length, owned = (state.cities || []).filter(c => c.owner === 'p').length;
-        el.innerHTML = `<span class="muted">出陣可拠点:${freeBases} / 🏛占領:${owned}/${(state.cities || []).length} / 近接ZOC:${CONFIG.ZOC_ENABLED ? 'ON' : 'OFF'}</span>`;
+        el.innerHTML = `<span class="muted">出陣可拠点:${freeBases} / 🏛占領:${owned}/${(state.cities || []).length} / ZOC:${CONFIG.ZOC_ENABLED ? 'ON' : 'OFF'}</span>`;
         return;
       }
       const base = BASE_STATS[sel.type] || BASE_STATS.melee, t = tileAt(sel.x, sel.y), fort = isFortressAt(sel.x, sel.y);
