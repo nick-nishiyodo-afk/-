@@ -137,7 +137,7 @@
     <div class="panel">
       <div class="row">
         <button id="btnWait" onclick="actionWait()">待機 (+1移次)</button>
-        <button id="btnLvUp" class="warn" onclick="openLvUpModal()">LvUP (1/T)</button>
+        <button id="btnLvUp" class="warn" onclick="openLvUpModal()">LvUP (選択)</button>
         <button id="btnEndTurn" class="primary" onclick="endPlayerTurn()">ターン終了</button>
       </div>
       <div class="row">
@@ -161,7 +161,7 @@
   <script>
     // === [A-CONFIG] BALANCE & CONSTANTS (よく書き換える) ===
     const CONFIG = {
-      SAVE_KEY: 'tactics4_save_v8',
+      SAVE_KEY: 'tactics4_save_v9',
       SIZE: 6,
       ENEMY_CAP: 4,
       ROSTER_CAP: 4,
@@ -293,6 +293,11 @@
       return [...(state.roster || []), ...(state.recruits || [])];
     }
 
+    function getMountainRngBonus(u) {
+      if (!u || u.type !== 'ranged') return 0;
+      return tileAt(u.x, u.y) === 'mountain' ? CONFIG.MOUNTAIN_RNG_BONUS : 0;
+    }
+
     function placeNeutralCities(s) {
       const candidates = [];
       for (let y = 1; y < CONFIG.SIZE - 1; y++) {
@@ -396,7 +401,7 @@
       const defKilled = defAfterHp <= 0;
       let canCounter = false, counterDmg = 0, atkAfterHp = atkU.hp, atkLost = false;
       if (!defKilled) {
-        const defRng = defU.rng + (tileAt(defU.x, defU.y) === 'mountain' ? CONFIG.MOUNTAIN_RNG_BONUS : 0);
+        const defRng = defU.rng + getMountainRngBonus(defU);
         if (manhattan(defU, atkU) <= defRng) {
           canCounter = true; counterDmg = calcDamage(defU, atkU);
           atkAfterHp = Math.max(0, atkU.hp - counterDmg); atkLost = atkAfterHp <= 0;
@@ -442,7 +447,7 @@
         reachable = computeReachableMap(u.x, u.y, u.mov + u.bonusMovNext, 'e');
       }
       if (!u.attacked && !(u.moved && !base.canMoveAfterAtk)) {
-        const rng = u.rng + (tileAt(u.x, u.y) === 'mountain' ? CONFIG.MOUNTAIN_RNG_BONUS : 0);
+        const rng = u.rng + getMountainRngBonus(u);
         for (const e of state.enemies) { if (e.onBoard && manhattan(u, e) <= rng) attackable.add(e.id); }
       }
     }
@@ -450,13 +455,13 @@
     function performAttack(atkU, defU) {
       const dmg = calcDamage(atkU, defU);
       defU.hp -= dmg; atkU.attacked = true; atkU.bonusMovNext = 0;
-      addLog(`${unitPrefix(atkU)}Lv${atkU.lv} → 敵Lv${defU.lv} に ${dmg}ダメ`);
-      if (defU.hp <= 0) { defU.onBoard = false; addLog(`敵Lv${defU.lv} を撃破`); }
+      addLog(`${unitPrefix(atkU)}Lv${atkU.lv} → 敵${BASE_STATS[defU.type]?.name || '近'}Lv${defU.lv} に ${dmg}ダメ`);
+      if (defU.hp <= 0) { defU.onBoard = false; addLog(`敵${BASE_STATS[defU.type]?.name || '近'}Lv${defU.lv} を撃破`); }
       else {
-        const rng = defU.rng + (tileAt(defU.x, defU.y) === 'mountain' ? CONFIG.MOUNTAIN_RNG_BONUS : 0);
+        const rng = defU.rng + getMountainRngBonus(defU);
         if (manhattan(defU, atkU) <= rng) {
           const rDmg = calcDamage(defU, atkU); atkU.hp -= rDmg;
-          addLog(`反撃! 敵Lv${defU.lv} → ${unitPrefix(atkU)}Lv${atkU.lv} に ${rDmg}ダメ`);
+          addLog(`反撃! 敵${BASE_STATS[defU.type]?.name || '近'}Lv${defU.lv} → ${unitPrefix(atkU)}Lv${atkU.lv} に ${rDmg}ダメ`);
           if (atkU.hp <= 0) {
             handlePlayerLoss(atkU);
             if (allPlayerUnits().filter(u => u.onBoard).length === 0) { gameOver('自軍全滅'); return; }
@@ -513,7 +518,7 @@
           const eu = makeUnit('e_' + Date.now() + '_' + Math.random().toString(36).slice(2,5), 'e', Math.random() < 0.55 ? 'melee' : 'ranged', lv, false);
           eu.onBoard = true; eu.x = state.capEnemy.x; eu.y = state.capEnemy.y;
           state.enemies.push(eu);
-          addLog(`${isIrregular ? '奇襲増援' : '増援'} 敵Lv${lv} 出現`);
+          addLog(`${isIrregular ? '奇襲増援' : '増援'} 敵${BASE_STATS[eu.type]?.name || '近'}Lv${lv} 出現`);
           r.turnsSince = 0;
           if (!isIrregular) { r.pendingIrregularCheck = true; r.nextTarget = Math.max(2, CONFIG.REINFORCE_BASE_TURNS + (Math.floor(Math.random() * (CONFIG.REINFORCE_JITTER * 2 + 1)) - CONFIG.REINFORCE_JITTER)); }
         }
@@ -524,7 +529,7 @@
         if (!targets.length) break;
         targets.sort((a, b) => manhattan(e, a) - manhattan(e, b));
         const nearest = targets[0];
-        const rng = e.rng + (tileAt(e.x, e.y) === 'mountain' ? CONFIG.MOUNTAIN_RNG_BONUS : 0);
+        const rng = e.rng + getMountainRngBonus(e);
         if (manhattan(e, nearest) > rng) {
           const candMap = computeReachableMap(e.x, e.y, e.mov + e.bonusMovNext, 'p');
           e.bonusMovNext = 0;
@@ -536,10 +541,10 @@
           }
           e.x = bestPos.x; e.y = bestPos.y; captureCityIfNeeded(e);
         }
-        const rngAfter = e.rng + (tileAt(e.x, e.y) === 'mountain' ? CONFIG.MOUNTAIN_RNG_BONUS : 0);
+        const rngAfter = e.rng + getMountainRngBonus(e);
         if (manhattan(e, nearest) <= rngAfter) {
           const dmg = calcDamage(e, nearest); nearest.hp -= dmg;
-          addLog(`敵Lv${e.lv} → ${unitPrefix(nearest)}Lv${nearest.lv} に ${dmg}ダメ`);
+          addLog(`敵${BASE_STATS[e.type]?.name || '近'}Lv${e.lv} → ${unitPrefix(nearest)}Lv${nearest.lv} に ${dmg}ダメ`);
           if (nearest.hp <= 0) handlePlayerLoss(nearest);
         }
       }
@@ -671,7 +676,7 @@
         if (!clickedUnit && reachable.has(`${x},${y}`)) {
           sel.x = x; sel.y = y; sel.moved = true; sel.bonusMovNext = 0; captureCityIfNeeded(sel);
           if (x === state.capEnemy.x && y === state.capEnemy.y) { winStage(); return; }
-          const rng = sel.rng + (tileAt(sel.x, sel.y) === 'mountain' ? CONFIG.MOUNTAIN_RNG_BONUS : 0);
+          const rng = sel.rng + getMountainRngBonus(sel);
           if (sel.attacked || !state.enemies.some(e => e.onBoard && manhattan(sel, e) <= rng)) { sel.acted = true; selectUnit(null); } else selectUnit(sel);
           saveState(); return;
         }
@@ -695,31 +700,39 @@
     function openUnitDetailModal(u) {
       if (!u) return;
       const base = BASE_STATS[u.type] || BASE_STATS.melee, t = tileAt(u.x, u.y), fort = isFortressAt(u.x, u.y);
-      const defB = (t === 'mountain' || fort) ? CONFIG.TERRAIN_DEF_BONUS : 0, rngB = t === 'mountain' ? CONFIG.MOUNTAIN_RNG_BONUS : 0;
+      const defB = (t === 'mountain' || fort) ? CONFIG.TERRAIN_DEF_BONUS : 0, rngB = getMountainRngBonus(u);
       const sideTitle = u.side !== 'p' ? '敵軍' : (u.isRecruit ? '自軍（新兵枠）' : '自軍（四天王枠）');
+      const terrainText = t === 'mountain'
+        ? (u.type === 'ranged' ? '山岳 (防+1/射+1/移2)' : '山岳 (防+1/移2)')
+        : (fort ? '拠点 (防+1)' : '平地');
       const box = document.getElementById('modalBox');
-      box.innerHTML = `<h3>${sideTitle} ${base.fullName} Lv.${u.lv}</h3><table class="stat-table"><tr><td>座標</td><td>(${u.x + 1}, ${u.y + 1})</td></tr><tr><td>HP</td><td>${u.hp} / ${u.maxHp}</td></tr><tr><td>攻撃力</td><td>${u.atk}（守備時 被ダメ -${defB}）</td></tr><tr><td>移動力</td><td>${u.mov}${u.bonusMovNext > 0 ? ` (次待機+${u.bonusMovNext})` : ''}</td></tr><tr><td>射程</td><td>${u.rng} → 実効 ${u.rng + rngB}</td></tr><tr><td>攻撃後移動</td><td>${base.canMoveAfterAtk ? '可' : '不可'}</td></tr><tr><td>状態</td><td>${getUnitStatusLabel(u)}</td></tr><tr><td>地形</td><td>${t === 'mountain' ? '山岳 (防+1/射+1/移2)' : (fort ? '拠点 (防+1)' : '平地')}</td></tr>${u.side === 'p' ? `<tr><td>再出陣/LvUP</td><td>★${deployCost(u)} / ★${lvUpCost(u)}</td></tr>` : ''}</table>`;
+      box.innerHTML = `<h3>${sideTitle} ${base.fullName} Lv.${u.lv}</h3><table class="stat-table"><tr><td>座標</td><td>(${u.x + 1}, ${u.y + 1})</td></tr><tr><td>HP</td><td>${u.hp} / ${u.maxHp}</td></tr><tr><td>攻撃力</td><td>${u.atk}（守備時 被ダメ -${defB}）</td></tr><tr><td>移動力</td><td>${u.mov}${u.bonusMovNext > 0 ? ` (次待機+${u.bonusMovNext})` : ''}</td></tr><tr><td>射程</td><td>${u.rng} → 実効 ${u.rng + rngB}</td></tr><tr><td>攻撃後移動</td><td>${base.canMoveAfterAtk ? '可' : '不可'}</td></tr><tr><td>状態</td><td>${getUnitStatusLabel(u)}</td></tr><tr><td>地形</td><td>${terrainText}</td></tr>${u.side === 'p' ? `<tr><td>再出陣/LvUP</td><td>★${deployCost(u)} / ★${lvUpCost(u)}</td></tr>` : ''}</table>`;
       const close = document.createElement('button'); close.className = 'primary'; close.textContent = '閉じる'; close.onclick = closeModal; box.appendChild(close);
       document.getElementById('modalBackdrop').classList.add('open');
     }
 
     function openLvUpModal() {
       if (state.lvUpUsedThisTurn) return;
-      const candidates = allPlayerUnits().filter(u => u.onBoard && state.star >= lvUpCost(u));
-      if (!candidates.length) { openModal('LvUP不可', '盤面上の自軍で★が足りません。', [{ label: '閉じる', fn: closeModal }]); return; }
+      const u = allPlayerUnits().find(unit => unit.id === selectedId && unit.onBoard);
+      if (!u) {
+        openModal('LvUP不可', '盤面上の自軍ユニットを選択してください。', [{ label: '閉じる', fn: closeModal }]);
+        return;
+      }
+      const cost = lvUpCost(u);
+      if (state.star < cost) {
+        openModal('LvUP不可', `${unitPrefix(u)} Lv.${u.lv} の強化には ★${cost} が必要です。`, [{ label: '閉じる', fn: closeModal }]);
+        return;
+      }
       const box = document.getElementById('modalBox');
-      box.innerHTML = `<h3>LvUP選択 (1ターン1回・全回復)</h3><p>強化するユニットと項目を選んでください。</p>`;
-      candidates.forEach(u => {
-        const cost = lvUpCost(u), card = document.createElement('div'); card.className = 'lv-card';
-        card.innerHTML = `<div class="lv-title">${unitPrefix(u)} Lv.${u.lv} → Lv.${u.lv + 1} (★${cost})</div>`;
-        const row = document.createElement('div'); row.className = 'row';
-        [{ label: `攻 ${u.atk}→${u.atk + 1}`, stat: 'atk' }, { label: `HP ${u.maxHp}→${u.maxHp + 5}`, stat: 'hp' }, u.type === 'melee' ? { label: `移 ${u.mov}→${u.mov + 1}`, stat: 'mov' } : { label: `射 ${u.rng}→${u.rng + 1}`, stat: 'rng' }].forEach(opt => {
-          const btn = document.createElement('button'); btn.textContent = opt.label;
-          btn.onclick = () => { state.star -= cost; u.lv += 1; u.maxHp += opt.stat === 'hp' ? 5 : 3; u.hp = u.maxHp; if (opt.stat === 'atk') u.atk += 1; if (opt.stat === 'mov') u.mov += 1; if (opt.stat === 'rng') u.rng += 1; state.lvUpUsedThisTurn = true; addLog(`${unitPrefix(u)}Lv${u.lv} に強化 (${opt.label}・全回復)`); closeModal(); selectUnit(u); saveState(); };
-          row.appendChild(btn);
-        });
-        card.appendChild(row); box.appendChild(card);
+      box.innerHTML = `<h3>LvUP: ${unitPrefix(u)} Lv.${u.lv} → Lv.${u.lv + 1} (★${cost})</h3><p>1ターン1回・HP全回復。強化項目を選んでください。</p>`;
+      const card = document.createElement('div'); card.className = 'lv-card';
+      const row = document.createElement('div'); row.className = 'row';
+      [{ label: `攻 ${u.atk}→${u.atk + 1}`, stat: 'atk' }, { label: `HP ${u.maxHp}→${u.maxHp + 5}`, stat: 'hp' }, u.type === 'melee' ? { label: `移 ${u.mov}→${u.mov + 1}`, stat: 'mov' } : { label: `射 ${u.rng}→${u.rng + 1}`, stat: 'rng' }].forEach(opt => {
+        const btn = document.createElement('button'); btn.textContent = opt.label;
+        btn.onclick = () => { state.star -= cost; u.lv += 1; u.maxHp += opt.stat === 'hp' ? 5 : 3; u.hp = u.maxHp; if (opt.stat === 'atk') u.atk += 1; if (opt.stat === 'mov') u.mov += 1; if (opt.stat === 'rng') u.rng += 1; state.lvUpUsedThisTurn = true; addLog(`${unitPrefix(u)}Lv${u.lv} に強化 (${opt.label}・全回復)`); closeModal(); selectUnit(u); saveState(); };
+        row.appendChild(btn);
       });
+      card.appendChild(row); box.appendChild(card);
       const cancel = document.createElement('button'); cancel.textContent = 'キャンセル'; cancel.onclick = closeModal; box.appendChild(cancel);
       document.getElementById('modalBackdrop').classList.add('open');
     }
@@ -766,9 +779,12 @@
         return;
       }
       const base = BASE_STATS[sel.type] || BASE_STATS.melee, t = tileAt(sel.x, sel.y), fort = isFortressAt(sel.x, sel.y);
-      const defB = (t === 'mountain' || fort) ? CONFIG.TERRAIN_DEF_BONUS : 0, rngEff = sel.rng + (t === 'mountain' ? CONFIG.MOUNTAIN_RNG_BONUS : 0);
+      const defB = (t === 'mountain' || fort) ? CONFIG.TERRAIN_DEF_BONUS : 0, rngEff = sel.rng + getMountainRngBonus(sel);
       const sideLabel = sel.side !== 'p' ? '敵' : (sel.isRecruit ? '新兵' : '四天王');
-      el.innerHTML = `<div class="meta"><span><strong>${sideLabel} ${base.name}Lv.${sel.lv}</strong> HP ${sel.hp}/${sel.maxHp} 攻${sel.atk} 移${sel.mov}${sel.bonusMovNext > 0 ? `+${sel.bonusMovNext}` : ''} 射${rngEff}</span><span class="muted">${getUnitStatusLabel(sel)} / ${t === 'mountain' ? `山(防+${defB}/射+1)` : (fort ? `拠点(防+${defB})` : '平地')}</span></div>`;
+      const terrainLabel = t === 'mountain'
+        ? (sel.type === 'ranged' ? `山(防+${defB}/射+1)` : `山(防+${defB})`)
+        : (fort ? `拠点(防+${defB})` : '平地');
+      el.innerHTML = `<div class="meta"><span><strong>${sideLabel} ${base.name}Lv.${sel.lv}</strong> HP ${sel.hp}/${sel.maxHp} 攻${sel.atk} 移${sel.mov}${sel.bonusMovNext > 0 ? `+${sel.bonusMovNext}` : ''} 射${rngEff}</span><span class="muted">${getUnitStatusLabel(sel)} / ${terrainLabel}</span></div>`;
       const btn = document.createElement('button'); btn.className = 'mini-btn'; btn.textContent = '詳細'; btn.onclick = () => openUnitDetailModal(sel); el.appendChild(btn);
     }
 
@@ -798,7 +814,9 @@
         document.getElementById('recruitTitle').textContent = `新兵（別枠・${state.recruits.length}/${CONFIG.RECRUIT_CAP}体）`;
         const selPlayer = allPlayerUnits().find(u => u.id === selectedId && u.onBoard);
         document.getElementById('btnWait').disabled = !selPlayer || selPlayer.acted;
-        document.getElementById('btnLvUp').disabled = state.lvUpUsedThisTurn;
+        const btnLvUp = document.getElementById('btnLvUp');
+        btnLvUp.disabled = !selPlayer || state.lvUpUsedThisTurn || state.star < lvUpCost(selPlayer);
+        btnLvUp.textContent = selPlayer ? `LvUP (★${lvUpCost(selPlayer)})` : 'LvUP (選択)';
         document.getElementById('btnDeploy').disabled = getPlayerSpawnBases().filter(b => !b.occupied).length === 0;
         renderInspector();
         const board = document.getElementById('board'); board.innerHTML = '';
@@ -816,7 +834,8 @@
             const el = document.createElement('div');
             const sideClass = u.side === 'e' ? 'e' : (u.isRecruit ? 'r' : 'p');
             el.className = `unit ${sideClass}${u.side === 'p' && u.acted ? ' done' : ''}`;
-            el.innerHTML = `<span class="lv">${u.side === 'p' ? `${unitPrefix(u)}L${u.lv}` : `敵L${u.lv}`}</span><span class="hp">${u.hp}</span>`;
+            const uTypeName = BASE_STATS[u.type]?.name || '近';
+            el.innerHTML = `<span class="lv">${u.side === 'p' ? `${unitPrefix(u)}L${u.lv}` : `敵${uTypeName}L${u.lv}`}</span><span class="hp">${u.hp}</span>`;
             tile.appendChild(el);
           }
           tile.onclick = () => onTileClick(x, y); board.appendChild(tile);
