@@ -1,4 +1,4 @@
-<!-- Tactics 4 v27 | SaveKey: tactics4_save_v27 -->
+<!-- Tactics 4 v28 | SaveKey: tactics4_save_v28 -->
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -72,8 +72,6 @@
     .tile.cap-e { box-shadow: inset 0 0 0 1.5px var(--enemy); background: var(--capital-e); }
     .tile.base-p { box-shadow: inset 0 0 0 1.5px #7cc4ff; }
     .tile.base-e { box-shadow: inset 0 0 0 1.5px #ff9aa4; }
-    .tile.factory-p { box-shadow: inset 0 0 0 1.5px #f5b942; }
-    .tile.factory-e { box-shadow: inset 0 0 0 1.5px #ff8a65; }
     .tile.move-ok { box-shadow: inset 0 0 0 1.5px #7cc4ff; background: var(--move); }
     .tile.atk-ok { box-shadow: inset 0 0 0 1.5px #ff9aa4; background: var(--atk); }
     .tile.selected { outline: 2px solid var(--accent); z-index: 2; }
@@ -124,8 +122,6 @@
     .tag-danger { color: #ff9aa4; font-weight: 700; }
     .tag-ok { color: #7ce0b5; font-weight: 700; }
     .lv-card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-    .build-card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 9px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
-    .build-card .sub { font-size: 11px; color: var(--muted); line-height: 1.4; }
   </style>
 </head>
 <body>
@@ -141,16 +137,16 @@
     <div class="sub-hud">
       <span id="hudReinforce">増援: -</span>
       <span id="hudCities">拠点: 0/3 (+2★/T)</span>
-      <span class="ver-tag" id="hudVersion">v27</span>
+      <span class="ver-tag" id="hudVersion">v28</span>
     </div>
     <div class="inspector" id="inspector">
-      <span class="muted">⛺防衛・射程(★産出なし) / 🏭★生産のみ(Lv×1/T・出陣不可) / ⚑占領勝利</span>
+      <span class="muted">⛺前線基地(防+1/遠射+1・★産出なし) / 撃破:+敵Lv★ / ⚑占領勝利</span>
     </div>
     <div class="board" id="board"></div>
     <div class="panel">
       <div class="row">
-        <button id="btnWait" onclick="actionWait()">待機 (HP20%回)</button>
-        <button id="btnBuild" onclick="openBuildModal()">建築選択</button>
+        <button id="btnWait" onclick="actionWait()">待機 (未行動HP20%)</button>
+        <button id="btnBuild" onclick="actionBuildBase()">基地建築</button>
         <button id="btnLvUp" class="warn" onclick="openLvUpModal()">LvUP (選択)</button>
         <button id="btnEndTurn" class="primary" onclick="endPlayerTurn()">ターン終了</button>
       </div>
@@ -173,10 +169,10 @@
   <div class="modal-backdrop" id="modalBackdrop"><div class="modal" id="modalBox"></div></div>
 
   <script>
-    // === [A-CONFIG] BALANCE & CONSTANTS (役割・歯止めを集約) ===
+    // === [A-CONFIG] BALANCE & CONSTANTS (集約済み) ===
     const CONFIG = {
-      VERSION: 'v27',
-      SAVE_KEY: 'tactics4_save_v27',
+      VERSION: 'v28',
+      SAVE_KEY: 'tactics4_save_v28',
       SIZE: 9,
       ENEMY_CAP: 5,
       ROSTER_CAP: 4,
@@ -194,6 +190,7 @@
       STAGE_MAX_TURN_STEP: 2,
       BASE_CLEAR_STAR: 4,
       EARLY_BONUS_PER_TURN: 1,
+      KILL_STAR_PER_LV: 1,
       HIRE_COST: 2,
       WAIT_HEAL_RATE: 0.2,
       MAX_MOV: 5,
@@ -207,51 +204,16 @@
       MOUNTAIN_RNG_BONUS: 1,
       MOUNTAIN_MOVE_COST: 2,
       ZOC_ENABLED: true,
-      // 建築共通の歯止め（1ターン1回）
       BUILD_MAX_PER_TURN: 1,
-      // 前線基地：防衛・射程特化（★産出なし・出陣不可）
       BASE_MAX_COUNT: 3,
       BASE_STACK_CAP: 2,
       BASE_DEF_BONUS: 1,
       BASE_RANGED_RNG_BONUS: 1,
       BASE_COST_MIN: 1,
-      // 生産拠点：星専用・重ね上げ型（出陣不可・戦闘補正なし・Lv×1★/T）
-      FACTORY_MAX_COUNT: 1,
-      FACTORY_MAX_LV: 2,
-      FACTORY_BUILD_COST: 6,
-      FACTORY_INCOME_PER_LV: 1,
       ENEMY_BUILD_MIN_TURN: 3,
       ENEMY_BUILD_MAX_PER_TURN: 1,
       ENEMY_BUILD_HP_RATIO: 0.8,
       LOG_MAX_ENTRIES: 30
-    };
-
-    // 施設役割の記述的メタ定義（混同防止のため明示）
-    const FACILITY_META = {
-      city: {
-        mark: '🏛',
-        title: '都市・占領拠点',
-        role: '収入・占領・出陣の基幹拠点',
-        starIncome: '+1★/T（自軍占領時）',
-        combatBonus: '拠点守備補正あり',
-        deployRule: '出陣・雇用可'
-      },
-      base: {
-        mark: '⛺',
-        title: '前線基地',
-        role: '防衛・射程特化（★産出なし）',
-        starIncome: '★産出なし',
-        combatBonus: `防+${CONFIG.BASE_DEF_BONUS} / 遠射+${CONFIG.BASE_RANGED_RNG_BONUS}（最大${CONFIG.BASE_STACK_CAP}重）`,
-        deployRule: '出陣・雇用不可'
-      },
-      factory: {
-        mark: '🏭',
-        title: '生産拠点',
-        role: '星専用・重ね上げ型（戦闘補正なし・出陣不可）',
-        starIncome: `Lv×${CONFIG.FACTORY_INCOME_PER_LV}★/T（上限Lv.${CONFIG.FACTORY_MAX_LV}）`,
-        combatBonus: '戦闘補正なし',
-        deployRule: '出陣・雇用不可'
-      }
     };
 
     const TERRAIN_META = {
@@ -275,18 +237,6 @@
     function deployCost(u) { return u.lv * 2; }
     function lvUpCost(u) { return u.lv * 3; }
     function buildBaseCost(u) { return Math.max(CONFIG.BASE_COST_MIN, Math.floor(u.lv / 2)); }
-    function factoryUpgradeCost(targetLv) { return CONFIG.FACTORY_BUILD_COST * Math.pow(2, Math.max(0, targetLv - 1)); }
-    function getFactoryActionInfo(x, y, side) {
-      const existing = factoryAt(x, y);
-      if (existing) {
-        if (existing.owner !== side || existing.lv >= CONFIG.FACTORY_MAX_LV) return null;
-        const nextLv = existing.lv + 1;
-        return { mode: 'upgrade', nextLv, cost: factoryUpgradeCost(nextLv) };
-      }
-      const ownedCount = (state.factories || []).filter(f => f.owner === side).length;
-      if (ownedCount >= CONFIG.FACTORY_MAX_COUNT) return null;
-      return { mode: 'build', nextLv: 1, cost: factoryUpgradeCost(1) };
-    }
 
     // === [D-SAVE] STORAGE & STATE NORMALIZE (原則触らない) ===
     let state = null;
@@ -333,7 +283,7 @@
         stage: 1, star: CONFIG.START_STAR, turn: 1, maxTurn: CONFIG.BASE_MAX_TURN,
         lvUpUsedThisTurn: false, buildUsedCountThisTurn: 0, initialDeployLv: 1,
         roster: [makeUnit('p1', 'p', 'melee', 1, false), makeUnit('p2', 'p', 'ranged', 1, false)],
-        recruits: [], enemies: [], tiles: [], cities: [], bases: [], factories: [],
+        recruits: [], enemies: [], tiles: [], cities: [], bases: [],
         capPlayer: { x: 0, y: CONFIG.SIZE - 1 }, capEnemy: { x: CONFIG.SIZE - 1, y: 0 },
         reinforce: { turnsSince: 0, nextTarget: CONFIG.REINFORCE_BASE_TURNS, irregularUsed: false, cooldown: 0, pendingIrregularCheck: false },
         stageSnapshot: null, logs: []
@@ -353,11 +303,6 @@
       s.enemies = Array.isArray(raw.enemies) ? raw.enemies.map(u => ({ ...u, mov: Math.min(CONFIG.MAX_MOV, u.mov ?? 2), justDeployed: !!u.justDeployed, builtThisTurn: !!u.builtThisTurn })) : [];
       s.cities = Array.isArray(raw.cities) ? raw.cities : [];
       s.bases = Array.isArray(raw.bases) ? raw.bases : [];
-      s.factories = Array.isArray(raw.factories)
-        ? raw.factories
-            .filter(f => f && f.owner && Number.isFinite(f.x) && Number.isFinite(f.y))
-            .map(f => ({ ...f, lv: Math.min(CONFIG.FACTORY_MAX_LV, Math.max(1, Number.isFinite(f.lv) ? f.lv : 1)) }))
-        : [];
       s.logs = Array.isArray(raw.logs) ? raw.logs : [];
       const validTiles = Array.isArray(raw.tiles) && raw.tiles.length === CONFIG.SIZE &&
         raw.tiles.every(row => Array.isArray(row) && row.length === CONFIG.SIZE);
@@ -396,6 +341,9 @@
     function unitPrefix(u) { return u.side !== 'p' ? getBaseStats(u).name : (u.isRecruit ? `新${getBaseStats(u).name}` : getBaseStats(u).name); }
     function unitChipLabel(u) { return `${unitPrefix(u)}L${u.lv}`; }
     function unitTag(u) { return `${unitPrefix(u)}Lv${u.lv}`; }
+    function canUnitWait(u) {
+      return !!(u && u.onBoard && u.side === 'p' && !u.acted && !u.moved && !u.attacked && !u.builtThisTurn);
+    }
 
     function healUnitByRatio(u, ratio = CONFIG.WAIT_HEAL_RATE) {
       if (!u || !u.onBoard || u.hp <= 0) return 0;
@@ -410,7 +358,6 @@
     function terrainMetaAt(x, y) { return TERRAIN_META[tileAt(x, y)] || TERRAIN_META.plain; }
     function cityAt(x, y) { return (state.cities || []).find(c => c.x === x && c.y === y) || null; }
     function baseAt(x, y) { return (state.bases || []).find(b => b.x === x && b.y === y) || null; }
-    function factoryAt(x, y) { return (state.factories || []).find(f => f.x === x && f.y === y) || null; }
     function isCapitalTile(x, y, s = state) {
       return (x === s.capPlayer.x && y === s.capPlayer.y) || (x === s.capEnemy.x && y === s.capEnemy.y);
     }
@@ -437,14 +384,12 @@
     }
 
     function getTerrainInfo(u) {
-      const t = tileAt(u.x, u.y), tm = terrainMetaAt(u.x, u.y), fort = isFortressAt(u.x, u.y);
-      const bb = getBaseBonus(u), f = factoryAt(u.x, u.y);
+      const tm = terrainMetaAt(u.x, u.y), fort = isFortressAt(u.x, u.y), bb = getBaseBonus(u);
       const defBonus = (fort ? CONFIG.TERRAIN_DEF_BONUS : tm.defBonus) + bb.def;
       const rngBonus = getEffectiveRange(u) - u.rng;
       const baseTag = bb.stacks > 0 ? ` ⛺×${bb.stacks}` : '';
-      const facTag = f ? ` 🏭Lv${f.lv}(+${f.lv * CONFIG.FACTORY_INCOME_PER_LV}★/T)` : '';
-      const label = `${tm.label}${fort ? '(防+1)' : ''}${baseTag}${facTag}${rngBonus > 0 ? `/射+${rngBonus}` : ''}`;
-      const detail = `${tm.detail}${fort ? ' / 拠点(防+1)' : ''}${bb.stacks > 0 ? ` / 前線基地×${bb.stacks}(★産出なし)` : ''}${f ? ` / 生産拠点Lv.${f.lv}(+${f.lv * CONFIG.FACTORY_INCOME_PER_LV}★/T・補正なし・出陣不可)` : ''}`;
+      const label = `${tm.label}${fort ? '(防+1)' : ''}${baseTag}${rngBonus > 0 ? `/射+${rngBonus}` : ''}`;
+      const detail = `${tm.detail}${fort ? ' / 拠点(防+1)' : ''}${bb.stacks > 0 ? ` / 前線基地×${bb.stacks}(★産出なし)` : ''}`;
       return { defBonus, rngBonus, label, detail };
     }
 
@@ -534,7 +479,6 @@
       });
     }
 
-    // 生産拠点はユニット出陣不可のため含めない
     function getPlayerSpawnBases() {
       const bases = [{ x: state.capPlayer.x, y: state.capPlayer.y, label: '🏠本拠', occupied: !!unitAt(state.capPlayer.x, state.capPlayer.y) }];
       (state.cities || []).forEach((c, idx) => {
@@ -545,23 +489,18 @@
 
     function isPlayerSpawnTile(x, y) { return getPlayerSpawnBases().some(b => b.x === x && b.y === y); }
 
-    function destroyOpposingFacilitiesIfStepped(unit) {
+    function destroyEnemyBaseIfStepped(unit) {
       if (!unit || !unit.onBoard) return;
-      const bIdx = (state.bases || []).findIndex(b => b.x === unit.x && b.y === unit.y && b.owner !== unit.side);
-      if (bIdx >= 0) {
-        const removed = state.bases.splice(bIdx, 1)[0];
+      const idx = (state.bases || []).findIndex(b => b.x === unit.x && b.y === unit.y && b.owner !== unit.side);
+      if (idx >= 0) {
+        const removed = state.bases.splice(idx, 1)[0];
         addLog(`${unitTag(unit)} が敵前線基地(${removed.x + 1},${removed.y + 1})を破壊`);
-      }
-      const fIdx = (state.factories || []).findIndex(f => f.x === unit.x && f.y === unit.y && f.owner !== unit.side);
-      if (fIdx >= 0) {
-        const removed = state.factories.splice(fIdx, 1)[0];
-        addLog(`${unitTag(unit)} が敵生産拠点Lv.${removed.lv}(${removed.x + 1},${removed.y + 1})を破壊`);
       }
     }
 
     function captureCityIfNeeded(unit) {
       if (!unit || !unit.onBoard) return;
-      destroyOpposingFacilitiesIfStepped(unit);
+      destroyEnemyBaseIfStepped(unit);
       const c = cityAt(unit.x, unit.y);
       if (!c) return;
       if (unit.side === 'p' && c.owner !== 'p') {
@@ -575,16 +514,8 @@
       }
     }
 
-    function calcFactoryIncome() {
-      return (state.factories || [])
-        .filter(f => f.owner === 'p')
-        .reduce((sum, f) => sum + (f.lv || 1) * CONFIG.FACTORY_INCOME_PER_LV, 0);
-    }
-
     function calcTurnIncome() {
-      return CONFIG.BASE_TURN_INCOME
-        + (state.cities || []).filter(c => c.owner === 'p').length * CONFIG.CITY_INCOME
-        + calcFactoryIncome();
+      return CONFIG.BASE_TURN_INCOME + (state.cities || []).filter(c => c.owner === 'p').length * CONFIG.CITY_INCOME;
     }
 
     function generateStage(s, isInitialNewGame = false, openInitialModal = true, saveSnapshot = true) {
@@ -593,7 +524,6 @@
       s.lvUpUsedThisTurn = false;
       s.buildUsedCountThisTurn = 0;
       s.bases = [];
-      s.factories = [];
       s.capPlayer = { x: 0, y: CONFIG.SIZE - 1 };
       s.capEnemy = { x: CONFIG.SIZE - 1, y: 0 };
       generateClusteredTerrain(s);
@@ -677,7 +607,9 @@
         state.recruits = state.recruits.filter(r => r.id !== u.id);
         addLog(`${unitTag(u)} がロスト`);
       } else {
-        addLog(`${byCounter ? '反撃で' : ''}${unitTag(u)} を撃破`);
+        const bonus = Math.max(1, u.lv || 1) * CONFIG.KILL_STAR_PER_LV;
+        state.star += bonus;
+        addLog(`${byCounter ? '反撃で' : ''}${unitTag(u)} を撃破 (+${bonus}★)`);
       }
     }
 
@@ -707,7 +639,7 @@
     function hasBuildTurnQuota() { return (state.buildUsedCountThisTurn || 0) < CONFIG.BUILD_MAX_PER_TURN; }
 
     function canBuildBaseAt(x, y, side) {
-      if (isFortressAt(x, y) || !terrainMetaAt(x, y).passable || factoryAt(x, y)) return false;
+      if (isFortressAt(x, y) || !terrainMetaAt(x, y).passable) return false;
       const ownedCount = (state.bases || []).filter(b => b.owner === side).length;
       const existing = baseAt(x, y);
       if (existing) {
@@ -717,26 +649,10 @@
       return ownedCount < CONFIG.BASE_MAX_COUNT;
     }
 
-    function canBuildOrUpgradeFactoryAt(x, y, side) {
-      if (isFortressAt(x, y) || !terrainMetaAt(x, y).passable || baseAt(x, y)) return false;
-      return !!getFactoryActionInfo(x, y, side);
-    }
-
     function placeBase(x, y, side) {
       const existing = baseAt(x, y);
       if (existing) existing.stacks += 1;
       else state.bases.push({ x, y, owner: side, stacks: 1 });
-    }
-
-    function placeOrUpgradeFactory(x, y, side) {
-      const existing = factoryAt(x, y);
-      if (existing) {
-        existing.lv = Math.min(CONFIG.FACTORY_MAX_LV, (existing.lv || 1) + 1);
-        return existing;
-      }
-      const created = { x, y, owner: side, lv: 1 };
-      state.factories.push(created);
-      return created;
     }
 
     function actionBuildBase() {
@@ -749,32 +665,17 @@
       placeBase(sel.x, sel.y, 'p');
       sel.moved = true; sel.attacked = true; sel.acted = true; sel.builtThisTurn = true;
       const b = baseAt(sel.x, sel.y);
-      addLog(`${unitTag(sel)} が前線基地を建築 (★-${cost}/${b.stacks}重・★産出なし)`);
-      selectUnit(null); saveState();
-      return true;
-    }
-
-    function actionBuildOrUpgradeFactory() {
-      const sel = allPlayerUnits().find(u => u.id === selectedId && u.onBoard);
-      if (!sel || sel.acted || !hasBuildTurnQuota() || !canBuildOrUpgradeFactoryAt(sel.x, sel.y, 'p')) return false;
-      const info = getFactoryActionInfo(sel.x, sel.y, 'p');
-      if (!info || state.star < info.cost) return false;
-      state.star -= info.cost;
-      state.buildUsedCountThisTurn += 1;
-      const f = placeOrUpgradeFactory(sel.x, sel.y, 'p');
-      sel.moved = true; sel.attacked = true; sel.acted = true; sel.builtThisTurn = true;
-      const verb = info.mode === 'upgrade' ? '強化' : '建築';
-      addLog(`${unitTag(sel)} が生産拠点を${verb} Lv.${f.lv} (★-${info.cost}・+${f.lv * CONFIG.FACTORY_INCOME_PER_LV}★/T・出陣不可)`);
+      addLog(`${unitTag(sel)} が前線基地を建築 (★-${cost}/${b.stacks}重)`);
       selectUnit(null); saveState();
       return true;
     }
 
     function actionWait() {
       const sel = allPlayerUnits().find(u => u.id === selectedId && u.onBoard);
-      if (!sel || sel.acted) return;
+      if (!canUnitWait(sel)) return;
       const healed = healUnitByRatio(sel, CONFIG.WAIT_HEAL_RATE);
       sel.moved = true; sel.attacked = true; sel.acted = true;
-      addLog(healed > 0 ? `${unitTag(sel)} が待機 (HP+${healed})` : `${unitTag(sel)} が待機`);
+      addLog(healed > 0 ? `${unitTag(sel)} が完全待機 (HP+${healed})` : `${unitTag(sel)} が完全待機`);
       selectUnit(null); saveState();
     }
 
@@ -819,7 +720,7 @@
       if (!existing && !lowHp && e.type !== 'ranged') return false;
       placeBase(e.x, e.y, 'e');
       e.builtThisTurn = true;
-      addLog(`赤軍 ${unitTag(e)} が前線基地を建築 (${baseAt(e.x, e.y).stacks}重・★産出なし)`);
+      addLog(`赤軍 ${unitTag(e)} が前線基地を建築 (${baseAt(e.x, e.y).stacks}重)`);
       return true;
     }
 
@@ -884,10 +785,11 @@
     }
 
     function applyCarryoverAndAdvance(keptUnits) {
-      state.roster = keptUnits.slice(0, CONFIG.ROSTER_CAP).map((u, idx) => ({
-        ...u, id: u.id || `p_${Date.now()}_${idx}`, side: 'p', isRecruit: false, onBoard: false, x: -1, y: -1, hp: u.maxHp,
-        moved: false, attacked: false, acted: false, justDeployed: false, builtThisTurn: false
-      }));
+      state.roster = keptUnits.slice(0, CONFIG.ROSTER_CAP).map((u, idx) => {
+        const copy = { ...u, id: u.id || `p_${Date.now()}_${idx}`, side: 'p', isRecruit: false, onBoard: false, x: -1, y: -1, hp: u.maxHp };
+        resetUnitTurnFlags(copy, { locked: false });
+        return copy;
+      });
       state.recruits = []; state.stage += 1; closeModal(); generateStage(state, false, true, true);
     }
 
@@ -957,56 +859,6 @@
     }
     function closeModal() { document.getElementById('modalBackdrop').classList.remove('open'); }
 
-    function openBuildModal() {
-      const sel = allPlayerUnits().find(u => u.id === selectedId && u.onBoard);
-      const box = document.getElementById('modalBox');
-      const quotaOk = hasBuildTurnQuota();
-      const pBases = (state.bases || []).filter(b => b.owner === 'p').length;
-      const pFactories = (state.factories || []).filter(f => f.owner === 'p');
-
-      box.innerHTML = `<h3>建築選択 (★${state.star} / 残建築枠 ${CONFIG.BUILD_MAX_PER_TURN - (state.buildUsedCountThisTurn || 0)}/${CONFIG.BUILD_MAX_PER_TURN}T)</h3>`;
-
-      const baseCard = document.createElement('div');
-      baseCard.className = 'build-card';
-      const baseCost = sel ? buildBaseCost(sel) : CONFIG.BASE_COST_MIN;
-      const canBase = !!(sel && !sel.acted && quotaOk && canBuildBaseAt(sel.x, sel.y, 'p') && state.star >= baseCost);
-      baseCard.innerHTML = `<strong>${FACILITY_META.base.mark} ${FACILITY_META.base.title}（★${baseCost} / ${pBases}/${CONFIG.BASE_MAX_COUNT}）</strong><div class="sub">${FACILITY_META.base.role}｜${FACILITY_META.base.combatBonus}｜${FACILITY_META.base.deployRule}</div>`;
-      const baseBtn = document.createElement('button');
-      baseBtn.className = 'primary';
-      baseBtn.disabled = !canBase;
-      baseBtn.textContent = canBase ? `前線基地を建てる (★${baseCost})` : '前線基地：条件未達';
-      baseBtn.onclick = () => { closeModal(); actionBuildBase(); };
-      baseCard.appendChild(baseBtn);
-      box.appendChild(baseCard);
-
-      const facCard = document.createElement('div');
-      facCard.className = 'build-card';
-      const facInfo = sel ? getFactoryActionInfo(sel.x, sel.y, 'p') : null;
-      const facCost = facInfo ? facInfo.cost : factoryUpgradeCost(1);
-      const canFac = !!(sel && !sel.acted && quotaOk && canBuildOrUpgradeFactoryAt(sel.x, sel.y, 'p') && facInfo && state.star >= facInfo.cost);
-      const facStatus = pFactories.length > 0 ? `Lv.${pFactories[0].lv}/${CONFIG.FACTORY_MAX_LV} (+${pFactories[0].lv * CONFIG.FACTORY_INCOME_PER_LV}★/T)` : `0/${CONFIG.FACTORY_MAX_COUNT}`;
-      facCard.innerHTML = `<strong>${FACILITY_META.factory.mark} ${FACILITY_META.factory.title}（★${facCost} / ${facStatus}）</strong><div class="sub">${FACILITY_META.factory.role}｜${FACILITY_META.factory.starIncome}｜${FACILITY_META.factory.combatBonus}｜${FACILITY_META.factory.deployRule}</div>`;
-      const facBtn = document.createElement('button');
-      facBtn.className = 'warn';
-      facBtn.disabled = !canFac;
-      facBtn.textContent = canFac
-        ? (facInfo.mode === 'upgrade' ? `生産拠点をLv.${facInfo.nextLv}へ強化 (★${facInfo.cost})` : `生産拠点を建てる Lv.1 (★${facInfo.cost})`)
-        : '生産拠点：条件未達（上限Lv.2/1基）';
-      facBtn.onclick = () => { closeModal(); actionBuildOrUpgradeFactory(); };
-      facCard.appendChild(facBtn);
-      box.appendChild(facCard);
-
-      const note = document.createElement('p');
-      note.textContent = '※ どちらも相手ユニットに踏まれると破壊されます。生産拠点は出陣不可・星専用です。';
-      box.appendChild(note);
-
-      const close = document.createElement('button');
-      close.textContent = '閉じる';
-      close.onclick = closeModal;
-      box.appendChild(close);
-      document.getElementById('modalBackdrop').classList.add('open');
-    }
-
     function onTileClick(x, y) {
       const sel = allUnits().find(u => u.id === selectedId), clickedUnit = unitAt(x, y);
       if (sel && sel.side === 'p' && !sel.acted) {
@@ -1026,7 +878,7 @@
     function openCombatPreviewModal(atkU, defU) {
       const p = getCombatPreview(atkU, defU), tInfo = getTerrainInfo(defU);
       const box = document.getElementById('modalBox');
-      box.innerHTML = `<h3>戦闘予測</h3><table class="stat-table"><tr><td>攻撃側</td><td>${sideLabel(atkU)} ${getBaseStats(atkU).fullName} Lv.${atkU.lv} (HP ${atkU.hp}/${atkU.maxHp})</td></tr><tr><td>防御側</td><td>${sideLabel(defU)} ${getBaseStats(defU).fullName} Lv.${defU.lv} (HP ${defU.hp}/${defU.maxHp} / ${tInfo.label})</td></tr><tr><td>与ダメ</td><td><span class="tag-ok">${p.dmg}</span> → HP ${p.defAfterHp} ${p.defKilled ? '<span class="tag-ok">(撃破!)</span>' : ''}</td></tr><tr><td>反撃</td><td>${p.canCounter ? `<span class="tag-danger">${p.counterDmg}</span> → 自軍HP ${p.atkAfterHp} ${p.atkLost ? '<span class="tag-danger">(ロスト!)</span>' : ''}` : 'なし'}</td></tr></table>`;
+      box.innerHTML = `<h3>戦闘予測</h3><table class="stat-table"><tr><td>攻撃側</td><td>${sideLabel(atkU)} ${getBaseStats(atkU).fullName} Lv.${atkU.lv} (HP ${atkU.hp}/${atkU.maxHp})</td></tr><tr><td>防御側</td><td>${sideLabel(defU)} ${getBaseStats(defU).fullName} Lv.${defU.lv} (HP ${defU.hp}/${defU.maxHp} / ${tInfo.label})</td></tr><tr><td>与ダメ</td><td><span class="tag-ok">${p.dmg}</span> → HP ${p.defAfterHp} ${p.defKilled ? `<span class="tag-ok">(撃破! +${Math.max(1, defU.lv || 1) * CONFIG.KILL_STAR_PER_LV}★)</span>` : ''}</td></tr><tr><td>反撃</td><td>${p.canCounter ? `<span class="tag-danger">${p.counterDmg}</span> → 自軍HP ${p.atkAfterHp} ${p.atkLost ? '<span class="tag-danger">(ロスト!)</span>' : ''}` : 'なし'}</td></tr></table>`;
       const row = document.createElement('div'); row.className = 'row';
       const cancel = document.createElement('button'); cancel.textContent = 'キャンセル'; cancel.onclick = closeModal;
       const atk = document.createElement('button'); atk.className = p.atkLost ? 'danger' : 'primary'; atk.textContent = p.atkLost ? '覚悟して攻撃' : '攻撃する';
@@ -1036,10 +888,10 @@
 
     function openUnitDetailModal(u) {
       if (!u) return;
-      const base = getBaseStats(u), tInfo = getTerrainInfo(u), f = factoryAt(u.x, u.y), b = baseAt(u.x, u.y);
-      const facilityNote = b ? `${FACILITY_META.base.role}` : (f ? `生産拠点Lv.${f.lv}（+${f.lv * CONFIG.FACTORY_INCOME_PER_LV}★/T・補正なし・出陣不可）` : 'なし');
+      const base = getBaseStats(u), tInfo = getTerrainInfo(u), b = baseAt(u.x, u.y);
+      const facilityNote = b ? `前線基地×${b.stacks}（防+${b.stacks * CONFIG.BASE_DEF_BONUS}・★産出なし）` : 'なし';
       const box = document.getElementById('modalBox');
-      box.innerHTML = `<h3>${sideLabel(u)} ${base.fullName} Lv.${u.lv}</h3><table class="stat-table"><tr><td>座標</td><td>(${u.x + 1}, ${u.y + 1})</td></tr><tr><td>HP</td><td>${u.hp} / ${u.maxHp}</td></tr><tr><td>攻撃力</td><td>${u.atk}（守備時 被ダメ -${tInfo.defBonus}）</td></tr><tr><td>移動力</td><td>${u.mov}/${CONFIG.MAX_MOV}</td></tr><tr><td>射程</td><td>${u.rng} → 実効 ${getEffectiveRange(u)}</td></tr><tr><td>状態</td><td>${getUnitStatusLabel(u)}</td></tr><tr><td>地形</td><td>${tInfo.detail}</td></tr><tr><td>建築役割</td><td>${facilityNote}</td></tr></table>`;
+      box.innerHTML = `<h3>${sideLabel(u)} ${base.fullName} Lv.${u.lv}</h3><table class="stat-table"><tr><td>座標</td><td>(${u.x + 1}, ${u.y + 1})</td></tr><tr><td>HP</td><td>${u.hp} / ${u.maxHp}</td></tr><tr><td>攻撃力</td><td>${u.atk}（守備時 被ダメ -${tInfo.defBonus}）</td></tr><tr><td>移動力</td><td>${u.mov}/${CONFIG.MAX_MOV}</td></tr><tr><td>射程</td><td>${u.rng} → 実効 ${getEffectiveRange(u)}</td></tr><tr><td>状態</td><td>${getUnitStatusLabel(u)}</td></tr><tr><td>地形</td><td>${tInfo.detail}</td></tr><tr><td>前線基地</td><td>${facilityNote}</td></tr></table>`;
       const close = document.createElement('button'); close.className = 'primary'; close.textContent = '閉じる'; close.onclick = closeModal; box.appendChild(close);
       document.getElementById('modalBackdrop').classList.add('open');
     }
@@ -1130,9 +982,7 @@
       if (!sel) {
         const freeBases = getPlayerSpawnBases().filter(b => !b.occupied).length, owned = (state.cities || []).filter(c => c.owner === 'p').length;
         const pBases = (state.bases || []).filter(b => b.owner === 'p').length, eBases = (state.bases || []).filter(b => b.owner === 'e').length;
-        const pFac = (state.factories || []).filter(f => f.owner === 'p');
-        const facLabel = pFac.length > 0 ? `Lv.${pFac[0].lv}(+${pFac[0].lv * CONFIG.FACTORY_INCOME_PER_LV}★)` : `0/${CONFIG.FACTORY_MAX_COUNT}`;
-        el.innerHTML = `<span class="muted">拠点:${owned}/${(state.cities || []).length} / ⛺自${pBases}・敵${eBases}/${CONFIG.BASE_MAX_COUNT}(★無) / 🏭${facLabel}(出陣不可) / 出陣可:${freeBases}</span>`;
+        el.innerHTML = `<span class="muted">拠点:${owned}/${(state.cities || []).length} / ⛺自${pBases}・敵${eBases}/${CONFIG.BASE_MAX_COUNT}(★無) / 出陣可:${freeBases}</span>`;
         return;
       }
       const tInfo = getTerrainInfo(sel);
@@ -1166,14 +1016,12 @@
         document.getElementById('hudVersion').textContent = CONFIG.VERSION;
         document.getElementById('recruitTitle').textContent = `新兵（別枠・${state.recruits.length}/${CONFIG.RECRUIT_CAP}体）`;
         const selPlayer = allPlayerUnits().find(u => u.id === selectedId && u.onBoard);
-        document.getElementById('btnWait').disabled = !selPlayer || selPlayer.acted;
+        document.getElementById('btnWait').disabled = !canUnitWait(selPlayer);
         const btnBuild = document.getElementById('btnBuild');
         const quotaOk = hasBuildTurnQuota();
         const canBase = !!(selPlayer && !selPlayer.acted && quotaOk && canBuildBaseAt(selPlayer.x, selPlayer.y, 'p') && state.star >= buildBaseCost(selPlayer));
-        const facInfo = selPlayer ? getFactoryActionInfo(selPlayer.x, selPlayer.y, 'p') : null;
-        const canFac = !!(selPlayer && !selPlayer.acted && quotaOk && canBuildOrUpgradeFactoryAt(selPlayer.x, selPlayer.y, 'p') && facInfo && state.star >= facInfo.cost);
-        btnBuild.disabled = !(canBase || canFac);
-        btnBuild.textContent = selPlayer ? (quotaOk ? '建築選択' : '建築済') : '建築選択';
+        btnBuild.disabled = !canBase;
+        btnBuild.textContent = selPlayer ? `基地(★${buildBaseCost(selPlayer)})` : '基地建築';
         const btnLvUp = document.getElementById('btnLvUp');
         btnLvUp.disabled = !selPlayer || state.lvUpUsedThisTurn || state.star < lvUpCost(selPlayer);
         btnLvUp.textContent = selPlayer ? `LvUP (★${lvUpCost(selPlayer)})` : 'LvUP (選択)';
@@ -1182,23 +1030,22 @@
 
         const board = document.getElementById('board'); board.innerHTML = '';
         for (let y = 0; y < CONFIG.SIZE; y++) for (let x = 0; x < CONFIG.SIZE; x++) {
-          const tile = document.createElement('div'), t = tileAt(x, y), tm = terrainMetaAt(x, y);
-          tile.className = `tile ${t}`;
+          const tile = document.createElement('div'), tm = terrainMetaAt(x, y);
+          tile.className = `tile ${tileAt(x, y)}`;
           const isCapP = x === state.capPlayer.x && y === state.capPlayer.y, isCapE = x === state.capEnemy.x && y === state.capEnemy.y;
-          const city = cityAt(x, y), b = baseAt(x, y), f = factoryAt(x, y);
+          const city = cityAt(x, y), b = baseAt(x, y);
           if (isCapP) tile.classList.add('cap-p'); if (isCapE) tile.classList.add('cap-e');
           if (city) tile.classList.add((SIDE_META[city.owner] || SIDE_META.neutral).cityClass);
           if (b) tile.classList.add(b.owner === 'p' ? 'base-p' : 'base-e');
-          if (f) tile.classList.add(f.owner === 'p' ? 'factory-p' : 'factory-e');
           if (reachable.has(`${x},${y}`)) tile.classList.add('move-ok');
           const u = unitAt(x, y);
           if (u && attackable.has(u.id)) tile.classList.add('atk-ok'); if (u && u.id === selectedId) tile.classList.add('selected');
           const mark = document.createElement('span'); mark.className = 't-mark';
           mark.textContent = isCapE ? '⚑' : (isCapP ? '🏠' : (city ? (SIDE_META[city.owner] || SIDE_META.neutral).cityMark : tm.mark));
           tile.appendChild(mark);
-          if (b || f) {
+          if (b) {
             const bMark = document.createElement('span'); bMark.className = 'b-mark';
-            bMark.textContent = b ? `⛺${b.stacks > 1 ? b.stacks : ''}` : `${FACILITY_META.factory.mark}${f.lv > 1 ? f.lv : ''}`;
+            bMark.textContent = `⛺${b.stacks > 1 ? b.stacks : ''}`;
             tile.appendChild(bMark);
           }
           if (u) {
